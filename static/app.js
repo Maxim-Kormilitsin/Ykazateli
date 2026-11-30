@@ -208,7 +208,9 @@
 
     const btn = document.getElementById("btnExport");
     const lbl = document.getElementById("btnExportLabel");
+    const btnSaveCfg = document.getElementById("btnSaveConfig");
     btn.disabled = total === 0;
+    if (btnSaveCfg) btnSaveCfg.disabled = total === 0;
     if (a3 > 0 && a4 > 0) {
       lbl.textContent = `Скачать 2 DOCX (А3 + А4)`;
     } else if (a3 > 0) {
@@ -914,13 +916,50 @@
       }
     });
 
-    // Export
+    // Export DOCX
     document.getElementById("btnExport").addEventListener("click", () => exportAllDocx());
     document.getElementById("btnCloseModal").addEventListener("click", () => {
       document.getElementById("exportModal").classList.add("hidden");
     });
     document.getElementById("btnModalOk").addEventListener("click", () => {
       document.getElementById("exportModal").classList.add("hidden");
+    });
+
+    // Save / Load Configuration (.json)
+    document.getElementById("btnSaveConfig").addEventListener("click", exportConfigFile);
+    const openFilePicker = () => {
+      const inp = document.getElementById("configFileInput");
+      inp.value = "";
+      inp.click();
+    };
+    document.getElementById("btnLoadConfig").addEventListener("click", openFilePicker);
+    document.getElementById("btnEmptyLoadConfig").addEventListener("click", openFilePicker);
+    document.getElementById("configFileInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) readConfigFile(file);
+    });
+
+    document.getElementById("btnLoadCfgReplace").addEventListener("click", () => {
+      applyPendingConfig("replace");
+    });
+    document.getElementById("btnLoadCfgAppend").addEventListener("click", () => {
+      applyPendingConfig("append");
+    });
+    document.getElementById("btnLoadCfgCancel").addEventListener("click", closeLoadConfigModal);
+    document.getElementById("btnLoadCfgCloseX").addEventListener("click", closeLoadConfigModal);
+
+    // Drag & Drop .json config file anywhere onto window
+    document.addEventListener("dragover", (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+        e.preventDefault();
+      }
+    });
+    document.addEventListener("drop", (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file && file.name.toLowerCase().endsWith(".json")) {
+        e.preventDefault();
+        readConfigFile(file);
+      }
     });
 
     // Exit / Pre-close download prompt
@@ -941,6 +980,10 @@
     document.getElementById("btnExitDownloadOnly").addEventListener("click", async () => {
       closeExitModal();
       await exportAllDocx();
+    });
+    document.getElementById("btnExitSaveConfig").addEventListener("click", () => {
+      closeExitModal();
+      exportConfigFile();
     });
     document.getElementById("btnExitQuitOnly").addEventListener("click", () => {
       closeExitModal();
@@ -963,23 +1006,137 @@
     });
   }
 
+  let pendingConfigImport = null;
+
+  function formatConfigFilename() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `указатели_конфиг_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(
+      d.getHours()
+    )}-${pad(d.getMinutes())}.json`;
+  }
+
+  function exportConfigFile() {
+    if (!state.sheets.length) {
+      showToast("Сначала добавьте хотя бы один лист");
+      return;
+    }
+    const payload = {
+      app: "ykazateli-mpei",
+      version: 1,
+      exported_at: new Date().toISOString(),
+      selectedIndex: state.selectedIndex,
+      sheets: state.sheets,
+    };
+    const jsonText = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const filename = formatConfigFilename();
+    triggerDownload(url, filename);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    state.hasUnexportedData = false;
+    showToast(`Конфигурация сохранена (${state.sheets.length} лист.)`);
+  }
+
+  function readConfigFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      importConfigText(String(reader.result || ""), file.name);
+    };
+    reader.onerror = () => {
+      showToast("Не удалось прочитать файл конфигурации");
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function importConfigText(rawText, filename = "конфиг.json") {
+    try {
+      const parsed = JSON.parse(rawText);
+      let rawSheets = null;
+      let selIdx = 0;
+
+      if (Array.isArray(parsed)) {
+        rawSheets = parsed;
+      } else if (parsed && typeof parsed === "object" && Array.isArray(parsed.sheets)) {
+        rawSheets = parsed.sheets;
+        if (typeof parsed.selectedIndex === "number") selIdx = parsed.selectedIndex;
+      } else if (parsed && typeof parsed === "object" && (parsed.left || parsed.format)) {
+        rawSheets = [parsed];
+      }
+
+      if (!rawSheets || rawSheets.length === 0) {
+        showToast("В файле не найдено ни одного листа указателей");
+        return false;
+      }
+
+      const loaded = rawSheets.map((s) => normalizeSheet(s));
+      if (state.sheets.length === 0) {
+        applyLoadedSheets(loaded, selIdx, "replace", filename);
+      } else {
+        pendingConfigImport = { sheets: loaded, selectedIndex: selIdx, filename };
+        document.getElementById("loadConfigDesc").textContent =
+          `В файле «${filename}» найдено листов: ${loaded.length}. Заменить текущие листы или добавить в конец списка?`;
+        document.getElementById("loadConfigModal").classList.remove("hidden");
+      }
+      return true;
+    } catch (err) {
+      console.error(err);
+      showToast("Неверный формат файла конфигурации (.json)");
+      return false;
+    }
+  }
+
+  function applyPendingConfig(mode) {
+    if (!pendingConfigImport) return;
+    const { sheets, selectedIndex, filename } = pendingConfigImport;
+    closeLoadConfigModal();
+    applyLoadedSheets(sheets, selectedIndex, mode, filename);
+  }
+
+  function closeLoadConfigModal() {
+    pendingConfigImport = null;
+    document.getElementById("loadConfigModal").classList.add("hidden");
+  }
+
+  function applyLoadedSheets(loadedSheets, selIdx, mode, filename) {
+    if (mode === "append") {
+      const prevLen = state.sheets.length;
+      const cloned = loadedSheets.map((s) => ({ ...s, id: uid() }));
+      state.sheets = state.sheets.concat(cloned);
+      state.selectedIndex = prevLen;
+      state.activeSide = "left";
+      onStateChanged({ scrollActive: true });
+      showToast(`Добавлено листов: ${cloned.length} из «${filename}»`);
+    } else {
+      state.sheets = loadedSheets.map((s) => ({ ...s, id: s.id || uid() }));
+      state.selectedIndex = Math.min(Math.max(0, selIdx || 0), state.sheets.length - 1);
+      state.activeSide = "left";
+      onStateChanged({ initial: true, scrollActive: true });
+      state.hasUnexportedData = false;
+      showToast(`Загружена конфигурация: ${state.sheets.length} лист.`);
+    }
+  }
+
   function openExitModal() {
     const modal = document.getElementById("exitModal");
     const desc = document.getElementById("exitModalDesc");
     const btnDlQuit = document.getElementById("btnExitDownloadAndQuit");
     const btnDlOnly = document.getElementById("btnExitDownloadOnly");
+    const btnSaveCfg = document.getElementById("btnExitSaveConfig");
     const count = state.sheets.length;
 
     if (count > 0) {
       desc.textContent = state.hasUnexportedData
-        ? `У вас подготовлено листов: ${count}. Скачать готовые файлы Word (.docx) перед закрытием, чтобы не потерять работу?`
-        : `Подготовлено листов: ${count}. Вы можете ещё раз скачать файлы Word (.docx) или завершить работу.`;
+        ? `У вас подготовлено листов: ${count}. Скачать готовые файлы Word (.docx) или сохранить конфигурацию перед закрытием?`
+        : `Подготовлено листов: ${count}. Вы можете ещё раз скачать файлы Word (.docx), сохранить конфигурацию или завершить работу.`;
       btnDlQuit.classList.remove("hidden");
       btnDlOnly.classList.remove("hidden");
+      btnSaveCfg.classList.remove("hidden");
     } else {
       desc.textContent = "Листов нет. Завершить работу программы?";
       btnDlQuit.classList.add("hidden");
       btnDlOnly.classList.add("hidden");
+      btnSaveCfg.classList.add("hidden");
     }
     modal.classList.remove("hidden");
   }

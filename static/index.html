@@ -42,6 +42,11 @@
             <div class="dropdown-menu hidden" id="templatesMenu"></div>
           </div>
         </div>
+        <div class="config-actions">
+          <button type="button" class="btn btn-ghost btn-xs" id="btnSaveConfig" title="Сохранить текущую конфигурацию в файл (.json) для переноса на другой компьютер">💾 Сохранить конфиг</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnLoadConfig" title="Загрузить сохранённую конфигурацию (.json)">📂 Загрузить конфиг</button>
+          <input type="file" id="configFileInput" accept=".json,application/json" class="hidden" />
+        </div>
       </div>
 
       <div class="sheet-list" id="sheetList"></div>
@@ -84,10 +89,11 @@
         <div class="empty-stage" id="emptyPreview">
           <div class="empty-icon">🧭</div>
           <h3>Листов пока нет</h3>
-          <p>Добавьте пустой лист или выберите готовый шаблон — затем введите аудиторию, укажите стрелку и скачайте Word.</p>
+          <p>Добавьте пустой лист, выберите шаблон или загрузите сохранённую конфигурацию с флешки/ПК.</p>
           <div class="empty-actions">
             <button type="button" class="btn btn-primary" id="btnEmptyAdd">+ Добавить лист</button>
             <button type="button" class="btn btn-secondary" id="btnEmptyTemplates">Выбрать шаблон</button>
+            <button type="button" class="btn btn-secondary" id="btnEmptyLoadConfig">📂 Загрузить конфиг</button>
           </div>
         </div>
 
@@ -268,8 +274,25 @@
       <div class="modal-actions-col">
         <button type="button" class="btn btn-primary" id="btnExitDownloadAndQuit">⬇ Скачать все DOCX и закрыть программу</button>
         <button type="button" class="btn btn-secondary" id="btnExitDownloadOnly">⬇ Скачать все DOCX и продолжить работу</button>
+        <button type="button" class="btn btn-secondary" id="btnExitSaveConfig">💾 Сохранить конфигурацию (.json) для переноса</button>
         <button type="button" class="btn btn-danger-outline" id="btnExitQuitOnly">Закрыть без скачивания</button>
         <button type="button" class="btn btn-ghost" id="btnExitCancel">Отмена (остаться)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Load Config Mode Modal (when workspace already has sheets) -->
+  <div class="modal-backdrop hidden" id="loadConfigModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Загрузка конфигурации</h3>
+        <button class="btn-close" id="btnLoadCfgCloseX">✕</button>
+      </div>
+      <p class="modal-desc" id="loadConfigDesc"></p>
+      <div class="modal-actions-col">
+        <button type="button" class="btn btn-primary" id="btnLoadCfgReplace">Заменить текущие листы</button>
+        <button type="button" class="btn btn-secondary" id="btnLoadCfgAppend">Добавить к текущим листам</button>
+        <button type="button" class="btn btn-ghost" id="btnLoadCfgCancel">Отмена</button>
       </div>
     </div>
   </div>

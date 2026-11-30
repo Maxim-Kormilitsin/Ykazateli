@@ -302,6 +302,17 @@ body {
   flex: 1;
 }
 
+.config-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.config-actions .btn {
+  padding: 5px 6px;
+  font-size: 11.5px;
+}
+
 .sheet-list {
   flex: 1;
   overflow-y: auto;
