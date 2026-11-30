@@ -152,7 +152,7 @@ async def disable_static_cache(request: Request, call_next):
 
 @lru_cache(maxsize=96)
 def _arrow_icon_data_url(arrow_id: str, style: str = "modern") -> str:
-    img = render_arrow_image(arrow_id, 100, 72, style=style)  # type: ignore[arg-type]
+    img = render_arrow_image(arrow_id, 100, 72, style=style, expand=False)  # type: ignore[arg-type]
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")

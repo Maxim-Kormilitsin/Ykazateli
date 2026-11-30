@@ -69,6 +69,22 @@ ARROW_CATALOG: list[dict] = [
 ]
 
 
+MULTI_DIR_BRANCHES: dict[str, tuple[str, ...]] = {
+    "fork_left_up": ("left", "up"),
+    "fork_right_up": ("up", "right"),
+    "fork_left_right_up": ("left", "up", "right"),
+    "left_right": ("left", "right"),
+    "up_down": ("up", "down"),
+}
+
+
+class DirectionalLabels(BaseModel):
+    up: str = ""
+    down: str = ""
+    left: str = ""
+    right: str = ""
+
+
 class SubSignBlock(BaseModel):
     top_text: str = ""
     main_text: str = ""
@@ -76,6 +92,7 @@ class SubSignBlock(BaseModel):
     arrow: ArrowType = "none"
     arrow_placement: ArrowPlacement = "auto"
     duplicate_arrow: bool = False
+    dir_labels: Optional[DirectionalLabels] = None
 
 
 class SignPanel(BaseModel):
@@ -86,6 +103,7 @@ class SignPanel(BaseModel):
     arrow_placement: ArrowPlacement = "auto"
     duplicate_arrow: bool = False
     uppercase: bool = True
+    dir_labels: Optional[DirectionalLabels] = None
     secondary: Optional[SubSignBlock] = None
 
 

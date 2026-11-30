@@ -174,6 +174,15 @@
             <label for="inputBottomText">Этаж / подпись снизу</label>
             <input type="text" id="inputBottomText" placeholder="Напр.: 2 ЭТАЖ, 4 ЭТАЖ" />
           </div>
+
+          <div class="dir-labels-box hidden" id="dirLabelsBox">
+            <div class="dir-labels-head">
+              <span>Надписи по направлениям стрелки</span>
+              <button type="button" class="btn-link-clear hidden" id="btnClearDirLabels" title="Очистить подписи направлений">Сбросить</button>
+            </div>
+            <div class="dir-labels-hint">Укажите, куда ведёт каждое направление (подпись сверху, аудитории ниже):</div>
+            <div class="dir-labels-grid" id="dirLabelsGrid"></div>
+          </div>
         </div>
 
         <!-- Step 2: Arrow & Duplicate -->
@@ -197,6 +206,10 @@
           <div class="step-header">
             <span class="step-num">3</span>
             <h3>Где стрелка (текст — напротив)</h3>
+          </div>
+
+          <div class="dir-mode-note hidden" id="placementDirHint">
+            Надписи привязаны к каждому направлению стрелки автоматически.
           </div>
 
           <div class="placement-grid" id="placementGrid">

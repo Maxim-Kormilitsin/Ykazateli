@@ -7,8 +7,18 @@ from typing import Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
-from app.arrows import render_arrow_block
-from app.models import ArrowPlacement, ArrowType, PageFormat, SheetConfig, SignPanel, SubSignBlock, VisualStyle
+from app.arrows import render_arrow_block, render_directional_fork_arrow
+from app.models import (
+    MULTI_DIR_BRANCHES,
+    ArrowPlacement,
+    ArrowType,
+    DirectionalLabels,
+    PageFormat,
+    SheetConfig,
+    SignPanel,
+    SubSignBlock,
+    VisualStyle,
+)
 
 
 FONT_PATHS = {
@@ -61,6 +71,33 @@ class TextBlockMetrics:
     total_h: int
 
 
+@dataclass
+class BlockSpec:
+    top_text: str
+    main_text: str
+    bottom_text: str
+    arrow: ArrowType
+    arrow_placement: ArrowPlacement
+    duplicate_arrow: bool
+    uppercase: bool
+    dir_labels: Optional[DirectionalLabels] = None
+    legacy_secondary: Optional[SubSignBlock] = None
+
+
+@dataclass
+class VerticalPlan:
+    placement: str
+    t_top: str
+    t_main: str
+    t_bot: str
+    top_m: Optional[TextBlockMetrics]
+    main_m: Optional[TextBlockMetrics]
+    bot_m: Optional[TextBlockMetrics]
+    arr_w: int
+    arr_h: int
+    gap_y: int
+
+
 def _normalize_text(text: str, uppercase: bool) -> str:
     t = (text or "").strip()
     if uppercase:
@@ -73,7 +110,7 @@ def _measure_multiline(
     lines: list[str],
     font_path: str,
     font_size: int,
-    line_gap_ratio: float = 0.20,
+    line_gap_ratio: float = 0.14,
 ) -> TextBlockMetrics:
     font = ImageFont.truetype(font_path, max(8, font_size))
     widths: list[int] = []
@@ -106,7 +143,8 @@ def _fit_text(
     max_h: int,
     max_size: int,
     min_size: int = 12,
-    line_gap_ratio: float = 0.20,
+    line_gap_ratio: float = 0.14,
+    allow_2col: bool = False,
 ) -> Optional[TextBlockMetrics]:
     if not text or max_w <= 8 or max_h <= 8:
         return None
@@ -129,6 +167,20 @@ def _fit_text(
                     best_split = [l1, l2]
             if best_split:
                 candidates.append(best_split)
+    elif (
+        allow_2col
+        and len(raw_lines) >= 3
+        and len(raw_lines) <= 6
+        and all(len(ln) <= 11 for ln in raw_lines)
+        and max_w > max_h * 2.0
+    ):
+        paired = []
+        for i in range(0, len(raw_lines), 2):
+            if i + 1 < len(raw_lines):
+                paired.append(f"{raw_lines[i]}   {raw_lines[i + 1]}")
+            else:
+                paired.append(raw_lines[i])
+        candidates.append(paired)
 
     best_overall: Optional[TextBlockMetrics] = None
     best_font_size = -1
@@ -144,7 +196,7 @@ def _fit_text(
                 lo = mid + 1
             else:
                 hi = mid - 1
-        if idx == 0 or best_sz >= best_font_size * 1.18:
+        if idx == 0 or best_sz >= best_font_size * 1.25:
             best_font_size = best_sz
             best_overall = _measure_multiline(draw, lines, font_path, best_sz, line_gap_ratio)
 
@@ -172,6 +224,437 @@ def _draw_text_block(
         y += metrics.line_heights[i] + metrics.line_gap
 
 
+def _cap_text_smaller_than_main(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font_path: str,
+    max_w: int,
+    budget_h: int,
+    cap_size: int,
+    main_m: Optional[TextBlockMetrics],
+    ratio_to_main: float = 0.78,
+) -> Optional[TextBlockMetrics]:
+    if not text:
+        return None
+    eff_max = cap_size
+    if main_m is not None:
+        eff_max = min(cap_size, max(14, int(round(main_m.font.size * ratio_to_main))))
+    return _fit_text(draw, text, font_path, max_w, max(16, budget_h), eff_max)
+
+
+def _has_text(s: str) -> bool:
+    return bool((s or "").strip())
+
+
+def _sub_block_has_content(sec: Optional[SubSignBlock]) -> bool:
+    if sec is None:
+        return False
+    if _has_text(sec.top_text) or _has_text(sec.main_text) or _has_text(sec.bottom_text):
+        return True
+    if sec.arrow != "none":
+        return True
+    if sec.dir_labels and any(
+        _has_text(getattr(sec.dir_labels, d)) for d in ("up", "down", "left", "right")
+    ):
+        return True
+    return False
+
+
+def _extract_directional_map(spec: BlockSpec, uppercase: bool) -> Optional[dict[str, tuple[str, str]]]:
+    """
+    Returns {branch_key: (subtitle, rooms_text)} if directional branch layout should be used,
+    otherwise None.
+    """
+    branches = MULTI_DIR_BRANCHES.get(spec.arrow)
+    if not branches:
+        return None
+
+    def split_branch(raw_text: str) -> tuple[str, str]:
+        txt = _normalize_text(raw_text, uppercase)
+        if not txt:
+            return ("", "")
+        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        if len(lines) >= 2:
+            first_low = lines[0].lower()
+            label_hints = (
+                "класс",
+                "курс",
+                "регистр",
+                "резерв",
+                "этаж",
+                "налево",
+                "направо",
+                "прямо",
+                "вверх",
+                "вниз",
+                "зал",
+                "секц",
+                "выход",
+                "вход",
+            )
+            if any(h in first_low for h in label_hints) or (len(lines[0]) > 7 and any(ch.isdigit() for ch in lines[1])):
+                return (lines[0], "\n".join(lines[1:]))
+        return ("", txt)
+
+    # 1. Explicit dir_labels
+    if spec.dir_labels is not None:
+        result: dict[str, tuple[str, str]] = {}
+        for b in branches:
+            val = getattr(spec.dir_labels, b, "") or ""
+            sub, rooms = split_branch(val)
+            if sub or rooms:
+                result[b] = (sub, rooms)
+        if result:
+            return result
+
+    # 2. Legacy backward-compatible auto-mapping: multi-direction arrow + secondary with arrow="none"
+    sec = spec.legacy_secondary
+    if sec is not None and sec.arrow == "none" and _sub_block_has_content(sec):
+        p_sub = " · ".join(
+            p for p in (_normalize_text(spec.top_text, uppercase), _normalize_text(spec.bottom_text, uppercase)) if p
+        )
+        p_main = _normalize_text(spec.main_text, uppercase)
+        if not p_main and p_sub:
+            p_main, p_sub = p_sub, ""
+
+        s_sub = " · ".join(
+            p for p in (_normalize_text(sec.top_text, uppercase), _normalize_text(sec.bottom_text, uppercase)) if p
+        )
+        s_main = _normalize_text(sec.main_text, uppercase)
+        if not s_main and s_sub:
+            s_main, s_sub = s_sub, ""
+
+        if (p_sub or p_main) and (s_sub or s_main):
+            if spec.arrow == "fork_right_up":
+                return {"up": (p_sub, p_main), "right": (s_sub, s_main)}
+            if spec.arrow == "fork_left_up":
+                return {"up": (p_sub, p_main), "left": (s_sub, s_main)}
+            if spec.arrow == "left_right":
+                return {"left": (p_sub, p_main), "right": (s_sub, s_main)}
+            if spec.arrow == "up_down":
+                return {"up": (p_sub, p_main), "down": (s_sub, s_main)}
+            if spec.arrow == "fork_left_right_up":
+                return {"left": (p_sub, p_main), "right": (s_sub, s_main)}
+
+    return None
+
+
+def _fit_branch_pair(
+    draw: ImageDraw.ImageDraw,
+    font_path: str,
+    subtitle: str,
+    rooms: str,
+    box_w: int,
+    box_h: int,
+    allow_2col: bool = False,
+) -> tuple[Optional[TextBlockMetrics], Optional[TextBlockMetrics], int, int]:
+    """Fits a directional branch (optional small subtitle + large rooms) into (box_w, box_h)."""
+    if not subtitle and not rooms:
+        return None, None, 0, 0
+    if not rooms:
+        m_sub = _fit_text(draw, subtitle, font_path, box_w, box_h, int(box_h * 0.55))
+        return m_sub, None, 0, m_sub.total_h if m_sub else 0
+    if not subtitle:
+        m_rm = _fit_text(draw, rooms, font_path, box_w, box_h, int(box_h * 0.62), allow_2col=allow_2col)
+        return None, m_rm, 0, m_rm.total_h if m_rm else 0
+
+    gap = max(4, int(box_h * 0.04))
+    sub_budget = int(box_h * 0.28)
+    rm_budget = max(20, box_h - sub_budget - gap)
+    m_rm = _fit_text(draw, rooms, font_path, box_w, rm_budget, int(box_h * 0.52), allow_2col=allow_2col)
+    sub_cap = int(box_h * 0.24)
+    if m_rm:
+        sub_cap = min(sub_cap, max(14, int(round(m_rm.font.size * 0.72))))
+    m_sub = _fit_text(draw, subtitle, font_path, box_w, sub_budget, sub_cap)
+    # Give leftover subtitle vertical budget back to rooms
+    if m_sub and m_rm:
+        rem_h = max(rm_budget, box_h - m_sub.total_h - gap)
+        if rem_h > m_rm.total_h + 6:
+            m_rm2 = _fit_text(draw, rooms, font_path, box_w, rem_h, int(box_h * 0.54), allow_2col=allow_2col)
+            if m_rm2 and m_rm2.font.size >= m_rm.font.size:
+                m_rm = m_rm2
+                sub_cap2 = min(sub_budget, max(14, int(round(m_rm.font.size * 0.72))))
+                if m_sub.font.size > sub_cap2:
+                    m_sub = _fit_text(draw, subtitle, font_path, box_w, sub_budget, sub_cap2)
+
+    tot_h = (m_sub.total_h if m_sub else 0) + (m_rm.total_h if m_rm else 0) + (gap if (m_sub and m_rm) else 0)
+    return m_sub, m_rm, gap, tot_h
+
+
+def _draw_branch_pair(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    y_top: float,
+    style: VisualStyle,
+    m_sub: Optional[TextBlockMetrics],
+    m_rm: Optional[TextBlockMetrics],
+    gap: int,
+) -> None:
+    cur_y = y_top
+    if m_sub:
+        _draw_text_block(draw, m_sub, cx, cur_y, style)
+        cur_y += m_sub.total_h + gap
+    if m_rm:
+        _draw_text_block(draw, m_rm, cx, cur_y, style)
+
+
+def _render_directional_block_impl(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    spec: BlockSpec,
+    dir_map: dict[str, tuple[str, str]],
+    style: VisualStyle,
+) -> None:
+    x0, y0, x1, y1 = box
+    w = max(40, x1 - x0)
+    h = max(40, y1 - y0)
+    font_path = _get_font_path(style)
+
+    # Optional overall header/footer ONLY when using explicit dir_labels (not legacy secondary)
+    bx0, by0, bx1, by1 = x0, y0, x1, y1
+    if spec.dir_labels is not None:
+        t_top = _normalize_text(spec.top_text, spec.uppercase)
+        t_bot = _normalize_text(spec.bottom_text, spec.uppercase)
+        if t_top:
+            top_m = _fit_text(draw, t_top, font_path, w, int(h * 0.14), int(h * 0.13))
+            if top_m:
+                _draw_text_block(draw, top_m, x0 + w / 2, by0, style)
+                by0 += top_m.total_h + int(h * 0.03)
+        if t_bot:
+            bot_m = _fit_text(draw, t_bot, font_path, w, int(h * 0.14), int(h * 0.13))
+            if bot_m:
+                _draw_text_block(draw, bot_m, x0 + w / 2, by1 - bot_m.total_h, style)
+                by1 -= bot_m.total_h + int(h * 0.03)
+
+    bw = max(40, bx1 - bx0)
+    bh = max(40, by1 - by0)
+    arrow = spec.arrow
+
+    if arrow == "fork_right_up":
+        up_sub, up_rm = dir_map.get("up", ("", ""))
+        rt_sub, rt_rm = dir_map.get("right", ("", ""))
+
+        up_col_w = int(bw * 0.54)
+        up_max_h = int(bh * 0.43)
+        u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False
+        )
+        up_cx = bx0 + up_col_w / 2
+        if u_tot_h > 0:
+            _draw_branch_pair(draw, up_cx, by0, style, u_sub_m, u_rm_m, u_gap)
+
+        arr_x0 = bx0 + int(bw * 0.08)
+        arr_x1 = bx0 + int(bw * 0.55)
+        arr_y0 = by0 + (u_tot_h + int(bh * 0.03) if u_tot_h > 0 else int(bh * 0.04))
+        arr_y1 = by1
+        arr_w = max(40, arr_x1 - arr_x0)
+        arr_h = max(40, arr_y1 - arr_y0)
+
+        stem_ratio = max(0.22, min(0.50, (up_cx - arr_x0) / arr_w))
+        arr_img, anchors = render_directional_fork_arrow(
+            "fork_right_up",
+            arr_w,
+            arr_h,
+            style=style,
+            stem_x_ratio=stem_ratio,
+            branch_y_ratio=0.58,
+        )
+        canvas.paste(arr_img, (arr_x0, arr_y0), arr_img)
+
+        rt_x0 = arr_x1 + int(bw * 0.03)
+        rt_w = max(30, bx1 - rt_x0)
+        rt_box_h = int(bh * 0.66)
+        r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
+            draw, font_path, rt_sub, rt_rm, rt_w, rt_box_h, allow_2col=False
+        )
+        if r_tot_h > 0:
+            tip_y = arr_y0 + anchors.get("right", (arr_w, int(arr_h * 0.58)))[1]
+            ry = max(by0 + int(bh * 0.16), min(by1 - r_tot_h, tip_y - r_tot_h / 2))
+            _draw_branch_pair(draw, rt_x0 + rt_w / 2, ry, style, r_sub_m, r_rm_m, r_gap)
+        return
+
+    if arrow == "fork_left_up":
+        up_sub, up_rm = dir_map.get("up", ("", ""))
+        lt_sub, lt_rm = dir_map.get("left", ("", ""))
+
+        up_col_w = int(bw * 0.54)
+        up_x0 = bx1 - up_col_w
+        up_max_h = int(bh * 0.43)
+        u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False
+        )
+        up_cx = up_x0 + up_col_w / 2
+        if u_tot_h > 0:
+            _draw_branch_pair(draw, up_cx, by0, style, u_sub_m, u_rm_m, u_gap)
+
+        arr_x0 = bx0 + int(bw * 0.45)
+        arr_x1 = bx1 - int(bw * 0.08)
+        arr_y0 = by0 + (u_tot_h + int(bh * 0.03) if u_tot_h > 0 else int(bh * 0.04))
+        arr_y1 = by1
+        arr_w = max(40, arr_x1 - arr_x0)
+        arr_h = max(40, arr_y1 - arr_y0)
+
+        stem_ratio = max(0.50, min(0.78, (up_cx - arr_x0) / arr_w))
+        arr_img, anchors = render_directional_fork_arrow(
+            "fork_left_up",
+            arr_w,
+            arr_h,
+            style=style,
+            stem_x_ratio=stem_ratio,
+            branch_y_ratio=0.58,
+        )
+        canvas.paste(arr_img, (arr_x0, arr_y0), arr_img)
+
+        lt_x1 = arr_x0 - int(bw * 0.03)
+        lt_w = max(30, lt_x1 - bx0)
+        lt_box_h = int(bh * 0.66)
+        l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
+            draw, font_path, lt_sub, lt_rm, lt_w, lt_box_h, allow_2col=False
+        )
+        if l_tot_h > 0:
+            tip_y = arr_y0 + anchors.get("left", (0, int(arr_h * 0.58)))[1]
+            ly = max(by0 + int(bh * 0.16), min(by1 - l_tot_h, tip_y - l_tot_h / 2))
+            _draw_branch_pair(draw, bx0 + lt_w / 2, ly, style, l_sub_m, l_rm_m, l_gap)
+        return
+
+    if arrow == "fork_left_right_up":
+        up_sub, up_rm = dir_map.get("up", ("", ""))
+        lt_sub, lt_rm = dir_map.get("left", ("", ""))
+        rt_sub, rt_rm = dir_map.get("right", ("", ""))
+
+        up_col_w = int(bw * 0.64)
+        up_max_h = int(bh * 0.36)
+        u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=True
+        )
+        up_cx = bx0 + bw / 2
+        if u_tot_h > 0:
+            _draw_branch_pair(draw, up_cx, by0, style, u_sub_m, u_rm_m, u_gap)
+
+        side_w = int(bw * 0.28)
+        gap_x = int(bw * 0.025)
+        arr_x0 = bx0 + side_w + gap_x
+        arr_x1 = bx1 - side_w - gap_x
+        arr_y0 = by0 + (u_tot_h + int(bh * 0.03) if u_tot_h > 0 else int(bh * 0.04))
+        arr_y1 = by1
+        arr_w = max(40, arr_x1 - arr_x0)
+        arr_h = max(40, arr_y1 - arr_y0)
+
+        arr_img, anchors = render_directional_fork_arrow(
+            "fork_left_right_up",
+            arr_w,
+            arr_h,
+            style=style,
+            stem_x_ratio=0.50,
+            branch_y_ratio=0.60,
+        )
+        canvas.paste(arr_img, (arr_x0, arr_y0), arr_img)
+
+        side_box_h = int(bh * 0.60)
+        l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
+            draw, font_path, lt_sub, lt_rm, side_w, side_box_h, allow_2col=False
+        )
+        if l_tot_h > 0:
+            tip_y = arr_y0 + anchors.get("left", (0, int(arr_h * 0.60)))[1]
+            ly = max(by0 + int(bh * 0.24), min(by1 - l_tot_h, tip_y - l_tot_h / 2))
+            _draw_branch_pair(draw, bx0 + side_w / 2, ly, style, l_sub_m, l_rm_m, l_gap)
+
+        r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
+            draw, font_path, rt_sub, rt_rm, side_w, side_box_h, allow_2col=False
+        )
+        if r_tot_h > 0:
+            tip_y = arr_y0 + anchors.get("right", (arr_w, int(arr_h * 0.60)))[1]
+            ry = max(by0 + int(bh * 0.24), min(by1 - r_tot_h, tip_y - r_tot_h / 2))
+            _draw_branch_pair(draw, bx1 - side_w / 2, ry, style, r_sub_m, r_rm_m, r_gap)
+        return
+
+    if arrow == "left_right":
+        lt_sub, lt_rm = dir_map.get("left", ("", ""))
+        rt_sub, rt_rm = dir_map.get("right", ("", ""))
+
+        col_gap = int(bw * 0.06)
+        col_w = (bw - col_gap) // 2
+        text_h_max = int(bh * 0.58)
+        l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
+            draw, font_path, lt_sub, lt_rm, col_w, text_h_max, allow_2col=False
+        )
+        r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
+            draw, font_path, rt_sub, rt_rm, col_w, text_h_max, allow_2col=False
+        )
+
+        # Match subtitle font size across left and right for clean visual symmetry
+        if l_sub_m and r_sub_m and l_sub_m.font.size != r_sub_m.font.size:
+            target_sub_sz = min(l_sub_m.font.size, r_sub_m.font.size)
+            if l_sub_m.font.size > target_sub_sz:
+                l_sub_m = _fit_text(draw, lt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_sz)
+                l_tot_h = (l_sub_m.total_h if l_sub_m else 0) + (l_rm_m.total_h if l_rm_m else 0) + (l_gap if (l_sub_m and l_rm_m) else 0)
+            if r_sub_m.font.size > target_sub_sz:
+                r_sub_m = _fit_text(draw, rt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_sz)
+                r_tot_h = (r_sub_m.total_h if r_sub_m else 0) + (r_rm_m.total_h if r_rm_m else 0) + (r_gap if (r_sub_m and r_rm_m) else 0)
+
+        sub_band_h = max(l_sub_m.total_h if l_sub_m else 0, r_sub_m.total_h if r_sub_m else 0)
+        both_sub_gap = max(l_gap if (l_sub_m and l_rm_m) else 0, r_gap if (r_sub_m and r_rm_m) else 0)
+        rm_band_h = max(l_rm_m.total_h if l_rm_m else 0, r_rm_m.total_h if r_rm_m else 0)
+        text_band_h = sub_band_h + (both_sub_gap if (sub_band_h and rm_band_h) else 0) + rm_band_h
+
+        gap_y = int(bh * 0.04)
+        arr_h = max(int(bh * 0.26), min(int(bh * 0.44), bh - text_band_h - gap_y))
+        arr_w = int(bw * 0.94)
+        arr_img = render_arrow_block("left_right", arr_w, arr_h, style=style, duplicate=False, expand=True)
+
+        total_h = text_band_h + gap_y + arr_h
+        cur_y = by0 + (bh - total_h) / 2
+        rm_y0 = cur_y + (sub_band_h + both_sub_gap if sub_band_h else 0)
+
+        if l_sub_m:
+            _draw_text_block(draw, l_sub_m, bx0 + col_w / 2, cur_y, style)
+        if l_rm_m:
+            _draw_text_block(draw, l_rm_m, bx0 + col_w / 2, rm_y0 + (rm_band_h - l_rm_m.total_h) / 2, style)
+
+        if r_sub_m:
+            _draw_text_block(draw, r_sub_m, bx1 - col_w / 2, cur_y, style)
+        if r_rm_m:
+            _draw_text_block(draw, r_rm_m, bx1 - col_w / 2, rm_y0 + (rm_band_h - r_rm_m.total_h) / 2, style)
+
+        # Crisp divider between left and right text columns
+        sep_x = int(bx0 + bw / 2)
+        sep_w = max(2, int(round(bw * 0.003)))
+        sep_y0 = int(cur_y)
+        sep_y1 = int(cur_y + text_band_h)
+        if sep_y1 > sep_y0 + 10:
+            draw.line([(sep_x, sep_y0), (sep_x, sep_y1)], fill=(0, 0, 0), width=sep_w)
+
+        canvas.paste(arr_img, (int(bx0 + (bw - arr_w) / 2), int(cur_y + text_band_h + gap_y)), arr_img)
+        return
+
+    if arrow == "up_down":
+        up_sub, up_rm = dir_map.get("up", ("", ""))
+        dn_sub, dn_rm = dir_map.get("down", ("", ""))
+        part_h = int(bh * 0.31)
+        u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
+            draw, font_path, up_sub, up_rm, bw, part_h, allow_2col=True
+        )
+        d_sub_m, d_rm_m, d_gap, d_tot_h = _fit_branch_pair(
+            draw, font_path, dn_sub, dn_rm, bw, part_h, allow_2col=True
+        )
+        gap_y = int(bh * 0.03)
+        arr_h = max(int(bh * 0.28), bh - u_tot_h - d_tot_h - 2 * gap_y)
+        arr_w = int(bw * 0.92)
+        arr_img = render_arrow_block("up_down", arr_w, arr_h, style=style, duplicate=False, expand=True)
+
+        tot_h = u_tot_h + arr_h + d_tot_h + gap_y * (1 if u_tot_h else 0) + gap_y * (1 if d_tot_h else 0)
+        cur_y = by0 + (bh - tot_h) / 2
+        if u_tot_h > 0:
+            _draw_branch_pair(draw, bx0 + bw / 2, cur_y, style, u_sub_m, u_rm_m, u_gap)
+            cur_y += u_tot_h + gap_y
+        canvas.paste(arr_img, (int(bx0 + (bw - arr_w) / 2), int(cur_y)), arr_img)
+        cur_y += arr_h + gap_y
+        if d_tot_h > 0:
+            _draw_branch_pair(draw, bx0 + bw / 2, cur_y, style, d_sub_m, d_rm_m, d_gap)
+        return
+
+
 def _resolve_placement(
     arrow: ArrowType,
     requested: ArrowPlacement,
@@ -189,15 +672,11 @@ def _resolve_placement(
     main_lines = [ln for ln in main_text.splitlines() if ln.strip()]
     is_wide = box_w > box_h * 1.08
 
-    # Smart stairs layout:
-    # - Wide sheet with 2+ audience lines (or audience without top_text): side-by-side stairs + audience, floor across bottom
-    # - Otherwise (e.g. header + stairs + floor, or split half): large stairs centered between top/main and floor
     if arrow.startswith("stairs_"):
         if is_wide and main_text and (len(main_lines) >= 2 or not top_text):
             return "stairs_side_left" if arrow.endswith("_left") else "stairs_side_right"
         return "between" if bottom_text else "bottom"
 
-    # Vertical / curved arrows with multi-line room list on wide sheet -> side-by-side
     if arrow in (
         "up",
         "down",
@@ -216,188 +695,29 @@ def _resolve_placement(
     return "between" if bottom_text else "bottom"
 
 
-def _render_sub_block(
-    canvas: Image.Image,
+def _plan_vertical_block(
     draw: ImageDraw.ImageDraw,
     box: Tuple[int, int, int, int],
-    top_text: str,
-    main_text: str,
-    bottom_text: str,
-    arrow: ArrowType,
-    arrow_placement: ArrowPlacement,
-    duplicate_arrow: bool,
-    uppercase: bool,
+    spec: BlockSpec,
     style: VisualStyle,
-) -> None:
+    forced_top_max: Optional[int] = None,
+) -> Optional[VerticalPlan]:
     x0, y0, x1, y1 = box
     w = max(20, x1 - x0)
     h = max(20, y1 - y0)
     font_path = _get_font_path(style)
 
-    t_top = _normalize_text(top_text, uppercase)
-    t_main = _normalize_text(main_text, uppercase)
-    t_bot = _normalize_text(bottom_text, uppercase)
+    t_top = _normalize_text(spec.top_text, spec.uppercase)
+    t_main = _normalize_text(spec.main_text, spec.uppercase)
+    t_bot = _normalize_text(spec.bottom_text, spec.uppercase)
 
-    placement = _resolve_placement(arrow, arrow_placement, t_top, t_main, t_bot, w, h)
-    has_arrow = arrow != "none"
+    placement = _resolve_placement(spec.arrow, spec.arrow_placement, t_top, t_main, t_bot, w, h)
+    if placement in ("stairs_side_left", "stairs_side_right", "both_sides", "left", "right", "none"):
+        return None
 
-    hero_max = int(h * 0.48)
-    top_max = int(h * 0.20) if t_main else int(h * 0.40)
-    bot_max = int(h * 0.19) if (t_main or t_top) else int(h * 0.38)
+    gap_y = int(h * 0.028)
 
-    # 1. Special Smart Stairs Side-by-Side Mode:
-    #    [Stairs huge] | [Top + Main stacked]   and   [Bottom (Floor) across bottom]
-    if placement in ("stairs_side_left", "stairs_side_right") and has_arrow:
-        bot_m = _fit_text(draw, t_bot, font_path, w, int(h * 0.18), int(h * 0.18)) if t_bot else None
-        bot_h = (bot_m.total_h + int(h * 0.04)) if bot_m else 0
-        upper_h = max(30, h - bot_h)
-
-        gap_x = int(w * 0.04)
-        arr_col_w = int(w * 0.50)
-        txt_col_w = max(20, w - arr_col_w - gap_x)
-
-        if placement == "stairs_side_left":
-            arr_x0 = x0
-            txt_x0 = x0 + arr_col_w + gap_x
-        else:
-            txt_x0 = x0
-            arr_x0 = x0 + txt_col_w + gap_x
-
-        top_m = _fit_text(draw, t_top, font_path, txt_col_w, int(upper_h * 0.26), int(upper_h * 0.24)) if t_top else None
-        main_frac = 0.66 if top_m else 0.92
-        main_m = _fit_text(draw, t_main, font_path, txt_col_w, int(upper_h * main_frac), int(upper_h * 0.50)) if t_main else None
-
-        txt_items = [m for m in (top_m, main_m) if m is not None]
-        if txt_items:
-            t_gap = int(upper_h * 0.05)
-            tot_th = sum(m.total_h for m in txt_items) + max(0, len(txt_items) - 1) * t_gap
-            cur_y = y0 + (upper_h - tot_th) / 2
-            for m in txt_items:
-                _draw_text_block(draw, m, txt_x0 + txt_col_w / 2, cur_y, style)
-                cur_y += m.total_h + t_gap
-
-        arr_h = int(upper_h * 0.90)
-        arr_img = render_arrow_block(arrow, arr_col_w, arr_h, style=style, duplicate=duplicate_arrow)
-        canvas.paste(arr_img, (arr_x0, int(y0 + (upper_h - arr_h) / 2)), arr_img)
-
-        if bot_m:
-            _draw_text_block(draw, bot_m, x0 + w / 2, y1 - bot_m.total_h, style)
-        return
-
-    # 2. Both Sides Mode: [Arrow]  [Text]  [Arrow]
-    if placement == "both_sides" and has_arrow:
-        rem_y0 = y0
-        top_m = None
-        if t_top:
-            top_m = _fit_text(draw, t_top, font_path, w, int(h * 0.22), top_max)
-            if top_m:
-                rem_y0 += top_m.total_h + int(h * 0.03)
-                _draw_text_block(draw, top_m, x0 + w / 2, y0, style)
-
-        rem_h = max(20, y1 - rem_y0)
-        gap_x = int(w * 0.03)
-        side_w = int(w * 0.24)
-        center_w = max(20, w - 2 * side_w - 2 * gap_x)
-        center_x0 = x0 + side_w + gap_x
-
-        main_m = _fit_text(draw, t_main, font_path, center_w, int(rem_h * (0.68 if t_bot else 0.90)), int(rem_h * 0.50))
-        bot_m = _fit_text(draw, t_bot, font_path, center_w, int(rem_h * 0.24), int(rem_h * 0.22)) if t_bot else None
-        txt_items = [m for m in (main_m, bot_m) if m is not None]
-        if txt_items:
-            t_gap = int(rem_h * 0.05)
-            tot_th = sum(m.total_h for m in txt_items) + max(0, len(txt_items) - 1) * t_gap
-            cur_y = rem_y0 + (rem_h - tot_th) / 2
-            for m in txt_items:
-                _draw_text_block(draw, m, center_x0 + center_w / 2, cur_y, style)
-                cur_y += m.total_h + t_gap
-
-        arr_h = int(rem_h * 0.86)
-        arr_img = render_arrow_block(arrow, side_w, arr_h, style=style, duplicate=False)
-        ay = int(rem_y0 + (rem_h - arr_h) / 2)
-        canvas.paste(arr_img, (x0, ay), arr_img)
-        canvas.paste(arr_img, (x1 - side_w, ay), arr_img)
-        return
-
-    # 3. Horizontal Split Mode: Arrow Left or Arrow Right
-    if placement in ("left", "right") and has_arrow:
-        rem_y0 = y0
-        top_m = None
-        if t_top:
-            top_m = _fit_text(draw, t_top, font_path, w, int(h * 0.22), top_max)
-            if top_m:
-                rem_y0 += top_m.total_h + int(h * 0.035)
-
-        rem_h = max(20, y1 - rem_y0)
-        gap_x = int(w * 0.035)
-        arrow_col_w = int(w * (0.48 if duplicate_arrow else 0.45))
-        text_col_w = max(20, w - arrow_col_w - gap_x)
-
-        if placement == "left":
-            arr_x0 = x0
-            txt_x0 = x0 + arrow_col_w + gap_x
-        else:
-            txt_x0 = x0
-            arr_x0 = x0 + text_col_w + gap_x
-
-        main_frac = 0.70 if t_bot else 0.94
-        main_m = _fit_text(draw, t_main, font_path, text_col_w, int(rem_h * main_frac), int(rem_h * 0.52))
-        bot_m = _fit_text(draw, t_bot, font_path, text_col_w, int(rem_h * 0.24), int(rem_h * 0.22)) if t_bot else None
-
-        if top_m:
-            _draw_text_block(draw, top_m, x0 + w / 2, y0, style)
-
-        txt_items = [m for m in (main_m, bot_m) if m is not None]
-        if txt_items:
-            t_gap = int(rem_h * 0.05)
-            tot_th = sum(m.total_h for m in txt_items) + max(0, len(txt_items) - 1) * t_gap
-            cur_y = rem_y0 + (rem_h - tot_th) / 2
-            for m in txt_items:
-                _draw_text_block(draw, m, txt_x0 + text_col_w / 2, cur_y, style)
-                cur_y += m.total_h + t_gap
-
-        arr_h = int(rem_h * 0.90)
-        arr_img = render_arrow_block(
-            arrow,
-            arrow_col_w,
-            arr_h,
-            style=style,
-            duplicate=duplicate_arrow,
-            stack_vertical=(arrow in ("left", "right", "left_right", "stairs_up_left", "stairs_up_right", "stairs_down_left", "stairs_down_right")),
-        )
-        canvas.paste(arr_img, (arr_x0, int(rem_y0 + (rem_h - arr_h) / 2)), arr_img)
-        return
-
-    # 4. Vertical Stack Modes: bottom, top, between, or no arrow
-    gap_y = int(h * 0.032)
-    n_texts = sum(1 for t in (t_top, t_main, t_bot) if t)
-
-    if not has_arrow:
-        if n_texts == 0:
-            return
-        main_frac = 0.64 if (t_top or t_bot) else 0.92
-        if t_top and t_bot:
-            main_frac = 0.52
-        top_m = _fit_text(draw, t_top, font_path, w, int(h * (0.26 if t_main else 0.72)), top_max)
-        main_m = _fit_text(draw, t_main, font_path, w, int(h * main_frac), hero_max)
-        bot_m = _fit_text(draw, t_bot, font_path, w, int(h * (0.24 if (t_main or t_top) else 0.72)), bot_max)
-
-        items = [m for m in (top_m, main_m, bot_m) if m is not None]
-        tot_h = sum(m.total_h for m in items) + max(0, len(items) - 1) * gap_y
-        cur_y = y0 + (h - tot_h) / 2
-        for m in items:
-            _draw_text_block(draw, m, x0 + w / 2, cur_y, style)
-            cur_y += m.total_h + gap_y
-        return
-
-    # Vertical stack WITH large prominent arrow
-    if n_texts == 0:
-        arr_w = int(w * 0.90)
-        arr_h = int(h * 0.90)
-        arr_img = render_arrow_block(arrow, arr_w, arr_h, style=style, duplicate=duplicate_arrow)
-        canvas.paste(arr_img, (int(x0 + (w - arr_w) / 2), int(y0 + (h - arr_h) / 2)), arr_img)
-        return
-
-    # If user picked "between" with only multi-line main_text, split lines cleanly above/below the arrow
+    # Split multi-line main_text above/below when "between" has no top/bottom
     if placement == "between" and not t_top and not t_bot and t_main:
         m_lines = [ln.strip() for ln in t_main.splitlines() if ln.strip()]
         if len(m_lines) >= 2:
@@ -405,90 +725,199 @@ def _render_sub_block(
             t_top = "\n".join(m_lines[:split_idx])
             t_bot = "\n".join(m_lines[split_idx:])
             t_main = ""
-            n_texts = 2
 
-    # Give generous space to the arrow so pictograms are big and unmistakable
+    n_texts = sum(1 for t in (t_top, t_main, t_bot) if t)
+    if n_texts == 0:
+        return None
+
+    hero_max = int(h * 0.58)
+    top_max = int(h * 0.17) if t_main else int(h * 0.36)
+    bot_max = int(h * 0.16) if (t_main or t_top) else int(h * 0.36)
+    if forced_top_max is not None:
+        top_max = min(top_max, forced_top_max)
+
+    is_horiz = spec.arrow in ("left", "right", "left_right")
+
+    # Arrow baseline allocation (generous height, and wide horizontal stretch)
     if n_texts == 1:
-        # Only audience (or only header) + arrow -> 42% text, 54% arrow!
-        arrow_target_frac = 0.54
-    elif n_texts == 2:
         arrow_target_frac = 0.48
+    elif n_texts == 2:
+        arrow_target_frac = 0.33 if is_horiz else 0.44
     else:
-        arrow_target_frac = 0.44
+        arrow_target_frac = 0.31 if is_horiz else 0.40
 
-    if arrow.startswith("stairs_"):
-        arrow_target_frac = max(arrow_target_frac, 0.50)
+    if spec.arrow.startswith("stairs_"):
+        arrow_target_frac = max(arrow_target_frac, 0.48)
 
     arrow_min_h = int(h * arrow_target_frac)
-    text_budget = max(30, h - arrow_min_h - gap_y * n_texts)
+    text_budget = max(36, h - arrow_min_h - gap_y * n_texts)
 
     if placement == "between" and n_texts == 2:
         if t_top and t_bot and not t_main:
             top_budget = int(text_budget * 0.50)
             bot_budget = max(20, text_budget - top_budget)
             main_budget = 0
-            top_max = max(top_max, int(h * 0.30))
-            bot_max = max(bot_max, int(h * 0.30))
+            top_max = max(top_max, int(h * 0.28))
+            bot_max = max(bot_max, int(h * 0.28))
         elif t_top and t_main and not t_bot:
-            top_budget = int(text_budget * 0.44)
+            top_budget = int(text_budget * 0.30)
             main_budget = max(20, text_budget - top_budget)
             bot_budget = 0
-            top_max = max(top_max, int(h * 0.30))
         else:  # t_main and t_bot and not t_top
-            bot_budget = int(text_budget * 0.44)
+            bot_budget = int(text_budget * 0.28)
             main_budget = max(20, text_budget - bot_budget)
             top_budget = 0
-            bot_max = max(bot_max, int(h * 0.28))
     elif n_texts == 1:
         top_budget = text_budget if t_top else 0
         main_budget = text_budget if t_main else 0
         bot_budget = text_budget if t_bot else 0
     else:
-        top_budget = int(text_budget * (0.32 if t_main else 0.62)) if t_top else 0
-        bot_budget = int(text_budget * (0.30 if (t_main or t_top) else 0.62)) if t_bot else 0
+        top_budget = int(text_budget * (0.24 if t_main else 0.56)) if t_top else 0
+        bot_budget = int(text_budget * (0.24 if (t_main or t_top) else 0.56)) if t_bot else 0
         main_budget = max(20, text_budget - top_budget - bot_budget)
 
-    top_m = _fit_text(draw, t_top, font_path, w, max(16, top_budget), top_max) if t_top else None
-    main_m = _fit_text(draw, t_main, font_path, w, max(16, main_budget), hero_max) if t_main else None
-    bot_m = _fit_text(draw, t_bot, font_path, w, max(16, bot_budget), bot_max) if t_bot else None
+    # Fit main first so room numbers always lead visual hierarchy
+    main_m = _fit_text(draw, t_main, font_path, w, max(16, main_budget), hero_max, allow_2col=True) if t_main else None
+    top_m = _cap_text_smaller_than_main(draw, t_top, font_path, w, top_budget, top_max, main_m, 0.76) if t_top else None
+    bot_m = _cap_text_smaller_than_main(draw, t_bot, font_path, w, bot_budget, bot_max, main_m, 0.78) if t_bot else None
+
+    # Reclaim unused top/bot budget to boost main_m (rooms) even further!
+    if main_m and (top_m or bot_m):
+        used_other = (top_m.total_h if top_m else 0) + (bot_m.total_h if bot_m else 0)
+        expanded_main_budget = max(main_budget, text_budget - used_other)
+        if expanded_main_budget > main_m.total_h + 10:
+            main_m2 = _fit_text(
+                draw, t_main, font_path, w, expanded_main_budget, hero_max, allow_2col=True
+            )
+            if main_m2 and main_m2.font.size > main_m.font.size:
+                main_m = main_m2
 
     actual_text_h = sum(m.total_h for m in (top_m, main_m, bot_m) if m is not None)
     elements_count = sum(1 for m in (top_m, main_m, bot_m) if m is not None) + 1
     spare_h = h - actual_text_h - gap_y * (elements_count - 1)
-    arr_h = max(int(h * 0.36), min(int(h * 0.62), int(spare_h * 0.95)))
-    arr_w = int(w * 0.92)
 
-    arr_img = render_arrow_block(arrow, arr_w, arr_h, style=style, duplicate=duplicate_arrow)
+    # Wide horizontal arrows (left/right/left_right) stay sleek vertically so they stretch wide;
+    # tall/fork/stairs arrows get generous vertical height.
+    max_arr_frac = 0.36 if (is_horiz and n_texts >= 2) else (0.50 if is_horiz else 0.60)
+    min_arr_frac = 0.25 if (is_horiz and n_texts >= 2) else (0.28 if is_horiz else 0.36)
+    arr_h = max(int(h * min_arr_frac), min(int(h * max_arr_frac), int(spare_h * 0.94)))
+    arr_w = int(w * 0.94)
+
+    return VerticalPlan(
+        placement=placement,
+        t_top=t_top,
+        t_main=t_main,
+        t_bot=t_bot,
+        top_m=top_m,
+        main_m=main_m,
+        bot_m=bot_m,
+        arr_w=arr_w,
+        arr_h=arr_h,
+        gap_y=gap_y,
+    )
+
+
+def _draw_vertical_plan(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    spec: BlockSpec,
+    plan: VerticalPlan,
+    style: VisualStyle,
+    forced_arr_h: Optional[int] = None,
+    forced_arr_y: Optional[int] = None,
+) -> None:
+    x0, y0, x1, y1 = box
+    w = max(20, x1 - x0)
+    h = max(20, y1 - y0)
+
+    arr_h = forced_arr_h if forced_arr_h is not None else plan.arr_h
+    arr_w = plan.arr_w
+    gap_y = plan.gap_y
+
+    arr_img = render_arrow_block(
+        spec.arrow, arr_w, arr_h, style=style, duplicate=spec.duplicate_arrow, expand=True
+    )
+
+    if forced_arr_y is not None and plan.placement in ("bottom", "top", "between"):
+        arr_x = int(x0 + (w - arr_w) / 2)
+        canvas.paste(arr_img, (arr_x, int(forced_arr_y)), arr_img)
+
+        if plan.placement == "bottom":
+            text_items = [m for m in (plan.top_m, plan.main_m, plan.bot_m) if m is not None]
+            if text_items:
+                tot_th = sum(m.total_h for m in text_items) + gap_y * max(0, len(text_items) - 1)
+                avail_h = max(10, forced_arr_y - gap_y - y0)
+                cur_y = y0 + max(0, (avail_h - tot_th) / 2)
+                for m in text_items:
+                    _draw_text_block(draw, m, x0 + w / 2, cur_y, style)
+                    cur_y += m.total_h + gap_y
+            return
+
+        if plan.placement == "top":
+            cur_y = float(y0)
+            if plan.top_m:
+                _draw_text_block(draw, plan.top_m, x0 + w / 2, cur_y, style)
+            rest = [m for m in (plan.main_m, plan.bot_m) if m is not None]
+            if rest:
+                ry0 = forced_arr_y + arr_h + gap_y
+                tot_rh = sum(m.total_h for m in rest) + gap_y * max(0, len(rest) - 1)
+                cur_ry = ry0 + max(0, (y1 - ry0 - tot_rh) / 2)
+                for m in rest:
+                    _draw_text_block(draw, m, x0 + w / 2, cur_ry, style)
+                    cur_ry += m.total_h + gap_y
+            return
+
+        if plan.placement == "between":
+            above = [m for m in (plan.top_m, plan.main_m) if m is not None] if plan.bot_m else (
+                [plan.top_m] if plan.top_m else []
+            )
+            below = [plan.bot_m] if plan.bot_m else ([plan.main_m] if plan.main_m else [])
+            if above:
+                tot_ah = sum(m.total_h for m in above) + gap_y * max(0, len(above) - 1)
+                cur_ay = y0 + max(0, (forced_arr_y - gap_y - y0 - tot_ah) / 2)
+                for m in above:
+                    _draw_text_block(draw, m, x0 + w / 2, cur_ay, style)
+                    cur_ay += m.total_h + gap_y
+            if below:
+                by_start = forced_arr_y + arr_h + gap_y
+                tot_bh = sum(m.total_h for m in below) + gap_y * max(0, len(below) - 1)
+                cur_by = by_start + max(0, (y1 - by_start - tot_bh) / 2)
+                for m in below:
+                    _draw_text_block(draw, m, x0 + w / 2, cur_by, style)
+                    cur_by += m.total_h + gap_y
+            return
 
     ordered: list[Tuple[str, object]] = []
-    if placement == "top":
+    if plan.placement == "top":
+        # "Заголовок сверху" ALWAYS sits at the top when enabled
+        if plan.top_m:
+            ordered.append(("text", plan.top_m))
         ordered.append(("arrow", arr_img))
-        if top_m:
-            ordered.append(("text", top_m))
-        if main_m:
-            ordered.append(("text", main_m))
-        if bot_m:
-            ordered.append(("text", bot_m))
-    elif placement == "between":
-        if top_m and main_m and not bot_m:
-            ordered.append(("text", top_m))
+        if plan.main_m:
+            ordered.append(("text", plan.main_m))
+        if plan.bot_m:
+            ordered.append(("text", plan.bot_m))
+    elif plan.placement == "between":
+        if plan.top_m and plan.main_m and not plan.bot_m:
+            ordered.append(("text", plan.top_m))
             ordered.append(("arrow", arr_img))
-            ordered.append(("text", main_m))
+            ordered.append(("text", plan.main_m))
         else:
-            if top_m:
-                ordered.append(("text", top_m))
-            if main_m:
-                ordered.append(("text", main_m))
+            if plan.top_m:
+                ordered.append(("text", plan.top_m))
+            if plan.main_m:
+                ordered.append(("text", plan.main_m))
             ordered.append(("arrow", arr_img))
-            if bot_m:
-                ordered.append(("text", bot_m))
+            if plan.bot_m:
+                ordered.append(("text", plan.bot_m))
     else:  # "bottom"
-        if top_m:
-            ordered.append(("text", top_m))
-        if main_m:
-            ordered.append(("text", main_m))
-        if bot_m:
-            ordered.append(("text", bot_m))
+        if plan.top_m:
+            ordered.append(("text", plan.top_m))
+        if plan.main_m:
+            ordered.append(("text", plan.main_m))
+        if plan.bot_m:
+            ordered.append(("text", plan.bot_m))
         ordered.append(("arrow", arr_img))
 
     total_content_h = sum(
@@ -506,6 +935,333 @@ def _render_sub_block(
             cur_y += arr_h + gap_y
 
 
+def _render_sub_block(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    spec: BlockSpec,
+    style: VisualStyle,
+    forced_top_max: Optional[int] = None,
+) -> None:
+    dir_map = _extract_directional_map(spec, spec.uppercase)
+    if dir_map is not None:
+        _render_directional_block_impl(canvas, draw, box, spec, dir_map, style)
+        return
+
+    x0, y0, x1, y1 = box
+    w = max(20, x1 - x0)
+    h = max(20, y1 - y0)
+    font_path = _get_font_path(style)
+
+    t_top = _normalize_text(spec.top_text, spec.uppercase)
+    t_main = _normalize_text(spec.main_text, spec.uppercase)
+    t_bot = _normalize_text(spec.bottom_text, spec.uppercase)
+
+    placement = _resolve_placement(spec.arrow, spec.arrow_placement, t_top, t_main, t_bot, w, h)
+    has_arrow = spec.arrow != "none"
+
+    hero_max = int(h * 0.56)
+    top_max = int(h * 0.18) if t_main else int(h * 0.38)
+    bot_max = int(h * 0.17) if (t_main or t_top) else int(h * 0.36)
+    if forced_top_max is not None:
+        top_max = min(top_max, forced_top_max)
+
+    # 1. Smart Stairs Side-by-Side Mode:
+    #    [Top Header spanning full width w at top]
+    #    [Stairs huge] | [Main text huge]
+    #    [Bottom Footer spanning full width w at bottom]
+    if placement in ("stairs_side_left", "stairs_side_right") and has_arrow:
+        gap_x = int(w * 0.04)
+        arr_col_w = int(w * 0.48)
+        txt_col_w = max(20, w - arr_col_w - gap_x)
+
+        # Estimate main_m first to keep header/footer strictly smaller than room numbers
+        est_mid_h = int(h * (0.64 if (t_top and t_bot) else (0.78 if (t_top or t_bot) else 0.96)))
+        est_main_m = _fit_text(draw, t_main, font_path, txt_col_w, est_mid_h, int(est_mid_h * 0.58)) if t_main else None
+
+        top_m = _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.16), top_max, est_main_m, 0.78) if t_top else None
+        bot_m = _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * 0.16), bot_max, est_main_m, 0.78) if t_bot else None
+
+        mid_y0 = y0 + (top_m.total_h + int(h * 0.035) if top_m else 0)
+        mid_y1 = y1 - (bot_m.total_h + int(h * 0.035) if bot_m else 0)
+        mid_h = max(30, mid_y1 - mid_y0)
+
+        if placement == "stairs_side_left":
+            arr_x0 = x0
+            txt_x0 = x0 + arr_col_w + gap_x
+        else:
+            txt_x0 = x0
+            arr_x0 = x0 + txt_col_w + gap_x
+
+        main_m = _fit_text(draw, t_main, font_path, txt_col_w, int(mid_h * 0.94), int(mid_h * 0.60)) if t_main else None
+
+        if top_m:
+            _draw_text_block(draw, top_m, x0 + w / 2, y0, style)
+
+        if main_m:
+            _draw_text_block(draw, main_m, txt_x0 + txt_col_w / 2, mid_y0 + (mid_h - main_m.total_h) / 2, style)
+
+        arr_h = int(mid_h * 0.92)
+        arr_img = render_arrow_block(spec.arrow, arr_col_w, arr_h, style=style, duplicate=spec.duplicate_arrow, expand=True)
+        canvas.paste(arr_img, (arr_x0, int(mid_y0 + (mid_h - arr_h) / 2)), arr_img)
+
+        if bot_m:
+            _draw_text_block(draw, bot_m, x0 + w / 2, y1 - bot_m.total_h, style)
+        return
+
+    # 2. Both Sides Mode: [Top Header] / [Arrow] [Text] [Arrow]
+    if placement == "both_sides" and has_arrow:
+        gap_x = int(w * 0.03)
+        side_w = int(w * 0.25)
+        center_w = max(20, w - 2 * side_w - 2 * gap_x)
+        center_x0 = x0 + side_w + gap_x
+
+        est_rem_h = int(h * (0.78 if t_top else 0.98))
+        est_main_m = _fit_text(draw, t_main, font_path, center_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56)) if t_main else None
+
+        rem_y0 = y0
+        top_m = _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78) if t_top else None
+        if top_m:
+            rem_y0 += top_m.total_h + int(h * 0.035)
+            _draw_text_block(draw, top_m, x0 + w / 2, y0, style)
+
+        rem_h = max(20, y1 - rem_y0)
+        main_m = _fit_text(draw, t_main, font_path, center_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56)) if t_main else None
+        bot_m = _cap_text_smaller_than_main(draw, t_bot, font_path, center_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78) if t_bot else None
+
+        txt_items = [m for m in (main_m, bot_m) if m is not None]
+        if txt_items:
+            t_gap = int(rem_h * 0.04)
+            tot_th = sum(m.total_h for m in txt_items) + max(0, len(txt_items) - 1) * t_gap
+            cur_y = rem_y0 + (rem_h - tot_th) / 2
+            for m in txt_items:
+                _draw_text_block(draw, m, center_x0 + center_w / 2, cur_y, style)
+                cur_y += m.total_h + t_gap
+
+        arr_h = int(rem_h * 0.88)
+        arr_img = render_arrow_block(spec.arrow, side_w, arr_h, style=style, duplicate=False, expand=True)
+        ay = int(rem_y0 + (rem_h - arr_h) / 2)
+        canvas.paste(arr_img, (x0, ay), arr_img)
+        canvas.paste(arr_img, (x1 - side_w, ay), arr_img)
+        return
+
+    # 3. Horizontal Split Mode: Arrow Left or Arrow Right
+    if placement in ("left", "right") and has_arrow:
+        gap_x = int(w * 0.035)
+        arrow_col_w = int(w * (0.48 if spec.duplicate_arrow else 0.45))
+        text_col_w = max(20, w - arrow_col_w - gap_x)
+
+        est_rem_h = int(h * (0.78 if t_top else 0.98))
+        est_main_m = _fit_text(draw, t_main, font_path, text_col_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56)) if t_main else None
+
+        rem_y0 = y0
+        top_m = _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78) if t_top else None
+        if top_m:
+            rem_y0 += top_m.total_h + int(h * 0.035)
+            _draw_text_block(draw, top_m, x0 + w / 2, y0, style)
+
+        rem_h = max(20, y1 - rem_y0)
+        if placement == "left":
+            arr_x0 = x0
+            txt_x0 = x0 + arrow_col_w + gap_x
+        else:
+            txt_x0 = x0
+            arr_x0 = x0 + text_col_w + gap_x
+
+        main_m = _fit_text(draw, t_main, font_path, text_col_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56)) if t_main else None
+        bot_m = _cap_text_smaller_than_main(draw, t_bot, font_path, text_col_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78) if t_bot else None
+
+        txt_items = [m for m in (main_m, bot_m) if m is not None]
+        if txt_items:
+            t_gap = int(rem_h * 0.04)
+            tot_th = sum(m.total_h for m in txt_items) + max(0, len(txt_items) - 1) * t_gap
+            cur_y = rem_y0 + (rem_h - tot_th) / 2
+            for m in txt_items:
+                _draw_text_block(draw, m, txt_x0 + text_col_w / 2, cur_y, style)
+                cur_y += m.total_h + t_gap
+
+        arr_h = int(rem_h * 0.92)
+        arr_img = render_arrow_block(
+            spec.arrow,
+            arrow_col_w,
+            arr_h,
+            style=style,
+            duplicate=spec.duplicate_arrow,
+            stack_vertical=(spec.arrow in ("left", "right", "left_right", "stairs_up_left", "stairs_up_right", "stairs_down_left", "stairs_down_right")),
+            expand=True,
+        )
+        canvas.paste(arr_img, (arr_x0, int(rem_y0 + (rem_h - arr_h) / 2)), arr_img)
+        return
+
+    # 4. Vertical Stack Modes: no arrow or bottom/top/between
+    gap_y = int(h * 0.030)
+    n_texts = sum(1 for t in (t_top, t_main, t_bot) if t)
+
+    if not has_arrow:
+        if n_texts == 0:
+            return
+        main_frac = 0.68 if (t_top or t_bot) else 0.92
+        if t_top and t_bot:
+            main_frac = 0.56
+        main_m = _fit_text(draw, t_main, font_path, w, int(h * main_frac), hero_max, allow_2col=True) if t_main else None
+        top_cap = top_max if not t_main else int(h * 0.22)
+        bot_cap = bot_max if not (t_main or t_top) else int(h * 0.22)
+        if forced_top_max is not None:
+            top_cap = min(top_cap, forced_top_max)
+        top_m = _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * (0.24 if t_main else 0.72)), top_cap, main_m, 0.76) if t_top else None
+        bot_m = _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * (0.22 if (t_main or t_top) else 0.72)), bot_cap, main_m, 0.78) if t_bot else None
+
+        items = [m for m in (top_m, main_m, bot_m) if m is not None]
+        tot_h = sum(m.total_h for m in items) + max(0, len(items) - 1) * gap_y
+        cur_y = y0 + (h - tot_h) / 2
+        for m in items:
+            _draw_text_block(draw, m, x0 + w / 2, cur_y, style)
+            cur_y += m.total_h + gap_y
+        return
+
+    if n_texts == 0:
+        arr_w = int(w * 0.92)
+        arr_h = int(h * 0.92)
+        arr_img = render_arrow_block(spec.arrow, arr_w, arr_h, style=style, duplicate=spec.duplicate_arrow, expand=True)
+        canvas.paste(arr_img, (int(x0 + (w - arr_w) / 2), int(y0 + (h - arr_h) / 2)), arr_img)
+        return
+
+    plan = _plan_vertical_block(draw, box, spec, style, forced_top_max=forced_top_max)
+    if plan is not None:
+        _draw_vertical_plan(canvas, draw, box, spec, plan, style)
+
+
+def _panel_to_spec(panel: SignPanel) -> BlockSpec:
+    return BlockSpec(
+        top_text=panel.top_text,
+        main_text=panel.main_text,
+        bottom_text=panel.bottom_text,
+        arrow=panel.arrow,
+        arrow_placement=panel.arrow_placement,
+        duplicate_arrow=panel.duplicate_arrow,
+        uppercase=panel.uppercase,
+        dir_labels=panel.dir_labels,
+        legacy_secondary=panel.secondary,
+    )
+
+
+def _sec_to_spec(sec: SubSignBlock, uppercase: bool) -> BlockSpec:
+    return BlockSpec(
+        top_text=sec.top_text,
+        main_text=sec.main_text,
+        bottom_text=sec.bottom_text,
+        arrow=sec.arrow,
+        arrow_placement=sec.arrow_placement,
+        duplicate_arrow=sec.duplicate_arrow,
+        uppercase=uppercase,
+        dir_labels=sec.dir_labels,
+        legacy_secondary=None,
+    )
+
+
+def _has_lower_secondary(panel: SignPanel) -> bool:
+    if not _sub_block_has_content(panel.secondary):
+        return False
+    spec = _panel_to_spec(panel)
+    if _extract_directional_map(spec, panel.uppercase) is not None:
+        return False
+    return True
+
+
+def _render_synchronized_pair(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box_l: Tuple[int, int, int, int],
+    spec_l: Optional[BlockSpec],
+    box_r: Tuple[int, int, int, int],
+    spec_r: Optional[BlockSpec],
+    style: VisualStyle,
+) -> None:
+    if spec_l is None and spec_r is None:
+        return
+    if spec_l is not None and spec_r is None:
+        _render_sub_block(canvas, draw, box_l, spec_l, style)
+        return
+    if spec_r is not None and spec_l is None:
+        _render_sub_block(canvas, draw, box_r, spec_r, style)
+        return
+
+    assert spec_l is not None and spec_r is not None
+    # Check if both are non-directional vertical plans (or have matching top_text)
+    dir_l = _extract_directional_map(spec_l, spec_l.uppercase)
+    dir_r = _extract_directional_map(spec_r, spec_r.uppercase)
+    if dir_l is not None or dir_r is not None:
+        _render_sub_block(canvas, draw, box_l, spec_l, style)
+        _render_sub_block(canvas, draw, box_r, spec_r, style)
+        return
+
+    plan_l = _plan_vertical_block(draw, box_l, spec_l, style)
+    plan_r = _plan_vertical_block(draw, box_r, spec_r, style)
+
+    # Synchronize top_text cap if both have top_text
+    if plan_l and plan_r and plan_l.top_m and plan_r.top_m:
+        min_top_sz = min(plan_l.top_m.font.size, plan_r.top_m.font.size)
+        if plan_l.top_m.font.size != min_top_sz:
+            plan_l = _plan_vertical_block(draw, box_l, spec_l, style, forced_top_max=min_top_sz)
+        if plan_r.top_m.font.size != min_top_sz:
+            plan_r = _plan_vertical_block(draw, box_r, spec_r, style, forced_top_max=min_top_sz)
+
+    if (
+        plan_l is not None
+        and plan_r is not None
+        and spec_l.arrow != "none"
+        and spec_r.arrow != "none"
+    ):
+        shared_arr_h = min(plan_l.arr_h, plan_r.arr_h)
+        y0 = box_l[1]
+        y1 = box_l[3]
+        gap = plan_l.gap_y
+
+        if plan_l.placement == plan_r.placement == "bottom":
+            tl_items = [m for m in (plan_l.top_m, plan_l.main_m, plan_l.bot_m) if m is not None]
+            tr_items = [m for m in (plan_r.top_m, plan_r.main_m, plan_r.bot_m) if m is not None]
+            tl_h = sum(m.total_h for m in tl_items) + gap * max(0, len(tl_items) - 1)
+            tr_h = sum(m.total_h for m in tr_items) + gap * max(0, len(tr_items) - 1)
+            max_th = max(tl_h, tr_h)
+            tot_h = max_th + gap + shared_arr_h
+            shared_arr_y = int(y0 + ((y1 - y0) - tot_h) / 2 + max_th + gap)
+            _draw_vertical_plan(canvas, draw, box_l, spec_l, plan_l, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            _draw_vertical_plan(canvas, draw, box_r, spec_r, plan_r, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            return
+
+        if plan_l.placement == plan_r.placement == "top":
+            top_h = max(plan_l.top_m.total_h if plan_l.top_m else 0, plan_r.top_m.total_h if plan_r.top_m else 0)
+            shared_arr_y = int(y0 + (top_h + gap if top_h else 0))
+            _draw_vertical_plan(canvas, draw, box_l, spec_l, plan_l, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            _draw_vertical_plan(canvas, draw, box_r, spec_r, plan_r, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            return
+
+        if plan_l.placement == plan_r.placement == "between":
+            def above_h(p: VerticalPlan) -> int:
+                items = [m for m in (p.top_m, p.main_m) if m is not None] if p.bot_m else ([p.top_m] if p.top_m else [])
+                return sum(m.total_h for m in items) + gap * max(0, len(items) - 1)
+
+            def below_h(p: VerticalPlan) -> int:
+                items = [p.bot_m] if p.bot_m else ([p.main_m] if p.main_m else [])
+                return sum(m.total_h for m in items) + gap * max(0, len(items) - 1)
+
+            max_ab = max(above_h(plan_l), above_h(plan_r))
+            max_bl = max(below_h(plan_l), below_h(plan_r))
+            tot_h = max_ab + gap + shared_arr_h + gap + max_bl
+            shared_arr_y = int(y0 + ((y1 - y0) - tot_h) / 2 + max_ab + gap)
+            _draw_vertical_plan(canvas, draw, box_l, spec_l, plan_l, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            _draw_vertical_plan(canvas, draw, box_r, spec_r, plan_r, style, forced_arr_h=shared_arr_h, forced_arr_y=shared_arr_y)
+            return
+
+        _draw_vertical_plan(canvas, draw, box_l, spec_l, plan_l, style, forced_arr_h=shared_arr_h)
+        _draw_vertical_plan(canvas, draw, box_r, spec_r, plan_r, style, forced_arr_h=shared_arr_h)
+        return
+
+    # Fallback when one/both sides are non-vertical (e.g. horizontal or no-arrow): still keep top headers matched
+    _render_sub_block(canvas, draw, box_l, spec_l, style)
+    _render_sub_block(canvas, draw, box_r, spec_r, style)
+
+
 def _render_panel(
     canvas: Image.Image,
     draw: ImageDraw.ImageDraw,
@@ -514,58 +1270,21 @@ def _render_panel(
     style: VisualStyle,
 ) -> None:
     x0, y0, x1, y1 = box
-    sec: Optional[SubSignBlock] = panel.secondary
-    has_sec = sec is not None and (
-        bool(sec.top_text.strip())
-        or bool(sec.main_text.strip())
-        or bool(sec.bottom_text.strip())
-        or sec.arrow != "none"
-    )
-
-    if not has_sec:
-        _render_sub_block(
-            canvas,
-            draw,
-            box,
-            panel.top_text,
-            panel.main_text,
-            panel.bottom_text,
-            panel.arrow,
-            panel.arrow_placement,
-            panel.duplicate_arrow,
-            panel.uppercase,
-            style,
-        )
+    spec = _panel_to_spec(panel)
+    if not _has_lower_secondary(panel):
+        _render_sub_block(canvas, draw, box, spec, style)
         return
 
+    assert panel.secondary is not None
     h = y1 - y0
     mid_gap = int(h * 0.04)
     half_h = (h - mid_gap) // 2
-    _render_sub_block(
-        canvas,
-        draw,
-        (x0, y0, x1, y0 + half_h),
-        panel.top_text,
-        panel.main_text,
-        panel.bottom_text,
-        panel.arrow,
-        panel.arrow_placement,
-        panel.duplicate_arrow,
-        panel.uppercase,
-        style,
-    )
-    assert sec is not None
+    _render_sub_block(canvas, draw, (x0, y0, x1, y0 + half_h), spec, style)
     _render_sub_block(
         canvas,
         draw,
         (x0, y0 + half_h + mid_gap, x1, y1),
-        sec.top_text,
-        sec.main_text,
-        sec.bottom_text,
-        sec.arrow,
-        sec.arrow_placement,
-        sec.duplicate_arrow,
-        panel.uppercase,
+        _sec_to_spec(panel.secondary, panel.uppercase),
         style,
     )
 
@@ -578,8 +1297,8 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
     draw = ImageDraw.Draw(canvas)
     font_path = _get_font_path(sheet.style)
 
-    pad_x = int(W * 0.032)
-    pad_y = int(H * 0.040)
+    pad_x = int(W * 0.030)
+    pad_y = int(H * 0.038)
 
     if sheet.layout == "single":
         _render_panel(canvas, draw, (pad_x, pad_y, W - pad_x, H - pad_y), sheet.left, sheet.style)
@@ -588,11 +1307,11 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
     content_y0 = pad_y
     shared_hdr = _normalize_text(sheet.shared_header, sheet.left.uppercase or sheet.right.uppercase)
     if shared_hdr:
-        hdr_max_h = int(H * 0.16)
-        hdr_m = _fit_text(draw, shared_hdr, font_path, W - 2 * pad_x, hdr_max_h, int(H * 0.15))
+        hdr_max_h = int(H * 0.14)
+        hdr_m = _fit_text(draw, shared_hdr, font_path, W - 2 * pad_x, hdr_max_h, int(H * 0.13))
         if hdr_m:
             _draw_text_block(draw, hdr_m, W / 2, pad_y, sheet.style)
-            content_y0 = pad_y + hdr_m.total_h + int(H * 0.035)
+            content_y0 = pad_y + hdr_m.total_h + int(H * 0.03)
 
     cx = W // 2
     div_w = max(3, int(round(W * 0.0045)))
@@ -603,12 +1322,48 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
     draw.ellipse([cx - r, div_y0 - r, cx + r, div_y0 + r], fill=(0, 0, 0))
     draw.ellipse([cx - r, div_y1 - r, cx + r, div_y1 + r], fill=(0, 0, 0))
 
-    inner_pad = int(W * 0.025)
-    left_box = (pad_x, content_y0, cx - inner_pad, H - pad_y)
-    right_box = (cx + inner_pad, content_y0, W - pad_x, H - pad_y)
+    inner_pad = int(W * 0.024)
+    lx0, lx1 = pad_x, cx - inner_pad
+    rx0, rx1 = cx + inner_pad, W - pad_x
+    content_y1 = H - pad_y
 
-    _render_panel(canvas, draw, left_box, sheet.left, sheet.style)
-    _render_panel(canvas, draw, right_box, sheet.right, sheet.style)
+    left_sec = _has_lower_secondary(sheet.left)
+    right_sec = _has_lower_secondary(sheet.right)
+
+    if left_sec or right_sec:
+        ch = content_y1 - content_y0
+        mid_gap = int(ch * 0.045)
+        half_h = (ch - mid_gap) // 2
+
+        top_l = (lx0, content_y0, lx1, content_y0 + half_h)
+        top_r = (rx0, content_y0, rx1, content_y0 + half_h)
+        _render_synchronized_pair(
+            canvas,
+            draw,
+            top_l,
+            _panel_to_spec(sheet.left),
+            top_r,
+            _panel_to_spec(sheet.right),
+            sheet.style,
+        )
+
+        bot_y0 = content_y0 + half_h + mid_gap
+        bot_l = (lx0, bot_y0, lx1, content_y1)
+        bot_r = (rx0, bot_y0, rx1, content_y1)
+        sec_l_spec = _sec_to_spec(sheet.left.secondary, sheet.left.uppercase) if left_sec and sheet.left.secondary else None
+        sec_r_spec = _sec_to_spec(sheet.right.secondary, sheet.right.uppercase) if right_sec and sheet.right.secondary else None
+        _render_synchronized_pair(canvas, draw, bot_l, sec_l_spec, bot_r, sec_r_spec, sheet.style)
+    else:
+        _render_synchronized_pair(
+            canvas,
+            draw,
+            (lx0, content_y0, lx1, content_y1),
+            _panel_to_spec(sheet.left),
+            (rx0, content_y0, rx1, content_y1),
+            _panel_to_spec(sheet.right),
+            sheet.style,
+        )
+
     return canvas
 
 

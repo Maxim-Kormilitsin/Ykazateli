@@ -22,6 +22,84 @@
     return "s-" + Math.random().toString(36).slice(2, 9);
   }
 
+  const MULTI_DIR_BRANCH_DEFS = {
+    fork_right_up: [
+      { key: "up", label: "↑ Прямо / Вверх", placeholder: "Напр.: 8-9 класс\nА-303\nА-320" },
+      { key: "right", label: "→ Направо", placeholder: "Напр.: 7 класс\nБ-205" },
+    ],
+    fork_left_up: [
+      { key: "up", label: "↑ Прямо / Вверх", placeholder: "Напр.: 8-9 класс\nА-303\nА-320" },
+      { key: "left", label: "← Налево", placeholder: "Напр.: 7 класс\nБ-205" },
+    ],
+    fork_left_right_up: [
+      { key: "up", label: "↑ Прямо", placeholder: "Напр.: 8-9 класс\nА-303" },
+      { key: "left", label: "← Налево", placeholder: "Напр.: 7 класс\nГ-400" },
+      { key: "right", label: "→ Направо", placeholder: "Напр.: 10 класс\nБ-205" },
+    ],
+    left_right: [
+      { key: "left", label: "← Налево", placeholder: "Напр.: 7 класс\nГ-400\nГ-406" },
+      { key: "right", label: "→ Направо", placeholder: "Напр.: 8-9 класс\nА-303" },
+    ],
+    up_down: [
+      { key: "up", label: "↑ Вверх", placeholder: "Напр.: 3 этаж\nА-303" },
+      { key: "down", label: "↓ Вниз", placeholder: "Напр.: 1 этаж\nРегистрация" },
+    ],
+  };
+
+  function normalizeDirLabels(dl) {
+    if (!dl || typeof dl !== "object") return null;
+    const obj = {
+      up: typeof dl.up === "string" ? dl.up : "",
+      down: typeof dl.down === "string" ? dl.down : "",
+      left: typeof dl.left === "string" ? dl.left : "",
+      right: typeof dl.right === "string" ? dl.right : "",
+    };
+    if (!obj.up && !obj.down && !obj.left && !obj.right) return null;
+    return obj;
+  }
+
+  function hasLegacyDirectionalSecondary(p) {
+    return Boolean(
+      p &&
+        MULTI_DIR_BRANCH_DEFS[p.arrow] &&
+        !normalizeDirLabels(p.dir_labels) &&
+        p.secondary &&
+        p.secondary.arrow === "none" &&
+        ((p.secondary.top_text || "").trim() ||
+          (p.secondary.main_text || "").trim() ||
+          (p.secondary.bottom_text || "").trim())
+    );
+  }
+
+  function getEffectiveDirValues(p) {
+    const empty = { up: "", down: "", left: "", right: "" };
+    if (!p || !MULTI_DIR_BRANCH_DEFS[p.arrow]) return empty;
+    const explicit = normalizeDirLabels(p.dir_labels);
+    if (explicit) return explicit;
+    if (hasLegacyDirectionalSecondary(p)) {
+      const joinPart = (b) => {
+        const head = [(b.top_text || "").trim(), (b.bottom_text || "").trim()].filter(Boolean).join(" · ");
+        const main = (b.main_text || "").trim();
+        return [head, main].filter(Boolean).join("\n");
+      };
+      const pTxt = joinPart(p);
+      const sTxt = joinPart(p.secondary);
+      if (p.arrow === "fork_right_up") return { ...empty, up: pTxt, right: sTxt };
+      if (p.arrow === "fork_left_up") return { ...empty, up: pTxt, left: sTxt };
+      if (p.arrow === "left_right") return { ...empty, left: pTxt, right: sTxt };
+      if (p.arrow === "up_down") return { ...empty, up: pTxt, down: sTxt };
+      if (p.arrow === "fork_left_right_up") return { ...empty, left: pTxt, right: sTxt };
+    }
+    return empty;
+  }
+
+  function isDirectionalModeActive(p) {
+    const defs = p && MULTI_DIR_BRANCH_DEFS[p.arrow];
+    if (!defs) return false;
+    const vals = getEffectiveDirValues(p);
+    return defs.some((d) => (vals[d.key] || "").trim().length > 0);
+  }
+
   function makeDefaultPanel(overrides = {}) {
     return {
       top_text: "",
@@ -31,6 +109,7 @@
       arrow_placement: "auto",
       duplicate_arrow: false,
       uppercase: true,
+      dir_labels: null,
       secondary: null,
       ...overrides,
     };
@@ -49,6 +128,7 @@
       arrow_placement: p.arrow_placement || "auto",
       duplicate_arrow: Boolean(p.duplicate_arrow),
       uppercase: p.uppercase !== false,
+      dir_labels: normalizeDirLabels(p.dir_labels),
       secondary: p.secondary && typeof p.secondary === "object"
         ? {
             top_text: typeof p.secondary.top_text === "string" ? p.secondary.top_text : "",
@@ -57,6 +137,7 @@
             arrow: p.secondary.arrow || "none",
             arrow_placement: p.secondary.arrow_placement || "auto",
             duplicate_arrow: Boolean(p.secondary.duplicate_arrow),
+            dir_labels: normalizeDirLabels(p.secondary.dir_labels),
           }
         : null,
     };
@@ -124,6 +205,12 @@
   function sheetTitle(sheet) {
     if (sheet.name && sheet.name.trim()) return sheet.name.trim();
     const panelTitle = (p) => {
+      if (p.dir_labels && MULTI_DIR_BRANCH_DEFS[p.arrow]) {
+        const parts = MULTI_DIR_BRANCH_DEFS[p.arrow]
+          .map((d) => (p.dir_labels[d.key] || "").trim().replace(/\n+/g, " "))
+          .filter(Boolean);
+        if (parts.length > 0) return parts.join(" / ");
+      }
       const m = (p.main_text || "").trim().replace(/\n+/g, ", ");
       const t = (p.top_text || "").trim();
       const b = (p.bottom_text || "").trim();
@@ -362,6 +449,7 @@
           cur.arrow = item.id;
           onPanelEdited();
           renderArrowPicker();
+          renderDirectionalLabelsBox(cur);
         });
         grid.appendChild(btn);
       }
@@ -372,6 +460,77 @@
 
     const found = state.arrows.find((a) => a.id === panel.arrow);
     document.getElementById("selectedArrowLabel").textContent = found ? found.label : "";
+  }
+
+  function updateDirectionalStateHints(p) {
+    const active = isDirectionalModeActive(p);
+    const hasExplicit = Boolean(normalizeDirLabels(p.dir_labels));
+    const hintEl = document.getElementById("placementDirHint");
+    const clearBtn = document.getElementById("btnClearDirLabels");
+    if (hintEl) hintEl.classList.toggle("hidden", !active);
+    if (clearBtn) clearBtn.classList.toggle("hidden", !hasExplicit && !hasLegacyDirectionalSecondary(p));
+  }
+
+  function renderDirectionalLabelsBox(p) {
+    const box = document.getElementById("dirLabelsBox");
+    const grid = document.getElementById("dirLabelsGrid");
+    if (!box || !grid) return;
+
+    const defs = p && MULTI_DIR_BRANCH_DEFS[p.arrow];
+    if (!defs) {
+      box.classList.add("hidden");
+      grid.innerHTML = "";
+      updateDirectionalStateHints(p || {});
+      return;
+    }
+
+    box.classList.remove("hidden");
+    const vals = getEffectiveDirValues(p);
+    grid.innerHTML = "";
+
+    for (const def of defs) {
+      const wrap = document.createElement("div");
+      wrap.className = "dir-field";
+
+      const lbl = document.createElement("label");
+      lbl.textContent = def.label;
+      wrap.appendChild(lbl);
+
+      const ta = document.createElement("textarea");
+      ta.rows = 2;
+      ta.dataset.dirKey = def.key;
+      ta.placeholder = def.placeholder;
+      ta.value = vals[def.key] || "";
+      ta.addEventListener("input", (e) => {
+        const cur = activePanel();
+        if (!cur) return;
+        if (!cur.dir_labels) {
+          const wasLegacy = hasLegacyDirectionalSecondary(cur);
+          cur.dir_labels = getEffectiveDirValues(cur);
+          if (wasLegacy) {
+            cur.top_text = "";
+            cur.main_text = "";
+            cur.bottom_text = "";
+            cur.secondary = null;
+            document.getElementById("inputTopText").value = "";
+            document.getElementById("inputMainText").value = "";
+            document.getElementById("inputBottomText").value = "";
+            syncFieldCheckboxes(cur);
+            document.getElementById("checkSecondary").checked = false;
+            document.getElementById("secondaryFields").classList.add("hidden");
+          }
+        }
+        cur.dir_labels[def.key] = e.target.value;
+        cur.dir_labels = normalizeDirLabels(cur.dir_labels);
+        updateDirectionalStateHints(cur);
+        onPanelEdited();
+      });
+
+      wrap.appendChild(ta);
+      grid.appendChild(wrap);
+    }
+
+    updateDirectionalStateHints(p);
   }
 
   function renderSecondaryArrowSelect() {
@@ -448,6 +607,7 @@
     }
 
     renderArrowPicker();
+    renderDirectionalLabelsBox(p);
   }
 
   function schedulePreview(delayMs = 90) {
@@ -838,6 +998,20 @@
       p.duplicate_arrow = e.target.checked;
       onPanelEdited();
     });
+
+    const btnClearDir = document.getElementById("btnClearDirLabels");
+    if (btnClearDir) {
+      btnClearDir.addEventListener("click", () => {
+        const p = activePanel();
+        if (!p) return;
+        p.dir_labels = null;
+        if (hasLegacyDirectionalSecondary(p)) {
+          p.secondary = null;
+        }
+        renderInspector();
+        onPanelEdited();
+      });
+    }
 
     // Step 3: Placement buttons
     document.querySelectorAll("#placementGrid .place-btn").forEach((btn) => {
