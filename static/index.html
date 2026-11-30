@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Конструктор указателей МЭИ</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-badge">МЭИ</div>
+      <div>
+        <h1 class="app-title">Конструктор указателей</h1>
+        <p class="app-subtitle">Выберите листы, введите аудиторию, укажите стрелку — скачайте готовый Word</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" class="network-pill hidden" id="networkPill" title="Нажмите, чтобы скопировать адрес для коллег в локальной сети">
+        <span class="net-dot"></span>
+        <span id="networkPillText">Сеть: —</span>
+      </button>
+      <div class="summary-pill" id="summaryPill">Листов: <strong>0</strong></div>
+      <button class="btn btn-primary" id="btnExport">
+        <span>⬇</span>
+        <span id="btnExportLabel">Скачать DOCX</span>
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnExitApp" title="Сохранить указатели и завершить работу программы">Выход</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Sidebar: Sheet Deck -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Листы</h2>
+        <div class="sidebar-actions">
+          <button class="btn btn-primary btn-sm" id="btnAddSheet">+ Добавить лист</button>
+          <div class="dropdown-wrap">
+            <button class="btn btn-secondary btn-sm" id="btnTemplates" title="Добавить готовый пример">Шаблоны</button>
+            <div class="dropdown-menu hidden" id="templatesMenu"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-list" id="sheetList"></div>
+
+      <div class="sidebar-footer">
+        <span class="footer-label">Все листы в:</span>
+        <button class="btn btn-ghost btn-xs" id="btnAllA3">A3</button>
+        <button class="btn btn-ghost btn-xs" id="btnAllA4">A4</button>
+        <span class="footer-sep">·</span>
+        <button class="btn btn-ghost btn-xs" id="btnClearAll" title="Удалить все листы">Очистить</button>
+      </div>
+    </aside>
+
+    <!-- Center: Live WYSIWYG Preview -->
+    <section class="preview-pane">
+      <div class="preview-toolbar" id="previewToolbar">
+        <div class="control-pill">
+          <span class="pill-label">Формат:</span>
+          <button class="seg-btn" data-format="A3" id="segA3">A3 (420×297)</button>
+          <button class="seg-btn" data-format="A4" id="segA4">A4 (297×210)</button>
+        </div>
+
+        <div class="control-pill">
+          <span class="pill-label">Лист:</span>
+          <button class="seg-btn" data-layout="single" id="segSingle">Целый</button>
+          <button class="seg-btn" data-layout="split" id="segSplit">Разделённый (лево | право)</button>
+        </div>
+
+        <div class="control-pill">
+          <span class="pill-label">Стиль:</span>
+          <select id="selectStyle" class="inline-select">
+            <option value="modern">Современный</option>
+            <option value="classic">Классический</option>
+            <option value="gradient">С тенью</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="preview-stage">
+        <div class="empty-stage" id="emptyPreview">
+          <div class="empty-icon">🧭</div>
+          <h3>Листов пока нет</h3>
+          <p>Добавьте пустой лист или выберите готовый шаблон — затем введите аудиторию, укажите стрелку и скачайте Word.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary" id="btnEmptyAdd">+ Добавить лист</button>
+            <button type="button" class="btn btn-secondary" id="btnEmptyTemplates">Выбрать шаблон</button>
+          </div>
+        </div>
+
+        <div class="paper-frame hidden" id="paperFrame">
+          <div class="paper-meta" id="paperMeta">A4 · Альбомная · 297 × 210 мм</div>
+          <div class="paper-canvas-wrap">
+            <img id="previewImage" alt="Предпросмотр указателя" />
+            <div class="split-hotspots hidden" id="splitHotspots">
+              <div class="hotspot hotspot-left" data-side="left" title="Редактировать левую часть">
+                <span class="hotspot-badge">Левая часть</span>
+              </div>
+              <div class="hotspot hotspot-right" data-side="right" title="Редактировать правую часть">
+                <span class="hotspot-badge">Правая часть</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Inspector: Standardized 3-Step Editor -->
+    <aside class="inspector">
+      <div class="inspector-empty" id="inspectorEmpty">
+        <p>Создайте или выберите лист слева, чтобы настроить аудиторию, стрелку и расположение.</p>
+      </div>
+
+      <div id="splitControls" class="split-controls hidden">
+        <div class="side-tabs-row">
+          <div class="side-tabs">
+            <button class="side-tab active" data-side="left" id="tabLeft">Левая часть</button>
+            <button class="side-tab" data-side="right" id="tabRight">Правая часть</button>
+          </div>
+          <button class="btn btn-ghost btn-xs" id="btnCopySide" title="Скопировать эту половину в другую">Копировать →</button>
+          <button class="btn btn-ghost btn-xs" id="btnSwapSides" title="Поменять стороны местами">⇄</button>
+        </div>
+        <label class="checkbox-inline split-hdr-toggle">
+          <input type="checkbox" id="checkSharedHeader" />
+          <span>Общий заголовок сверху на весь лист</span>
+        </label>
+        <div id="sharedHeaderWrap" class="hidden" style="margin-top:6px;">
+          <input type="text" id="inputSharedHeader" placeholder="Напр.: 8-9 КЛАСС или 3 ЭТАЖ" />
+        </div>
+      </div>
+
+      <div class="inspector-scroll hidden" id="inspectorScroll">
+        <!-- Step 1: Audience & Optional Labels -->
+        <div class="step-card">
+          <div class="step-header">
+            <span class="step-num">1</span>
+            <h3>Аудитория и подписи</h3>
+          </div>
+
+          <div class="field-group">
+            <textarea id="inputMainText" rows="2" placeholder="Введите аудиторию (напр.: Г-400, А-313, Б А З)&#10;Несколько аудиторий — с новой строки"></textarea>
+          </div>
+
+          <div class="checks-bar">
+            <label class="checkbox-pill">
+              <input type="checkbox" id="checkOnlyRoomArrow" />
+              <span>Только аудитория и стрелка</span>
+            </label>
+            <label class="checkbox-pill">
+              <input type="checkbox" id="checkHasTop" />
+              <span>Заголовок сверху</span>
+            </label>
+            <label class="checkbox-pill">
+              <input type="checkbox" id="checkHasBottom" />
+              <span>Этаж / подпись</span>
+            </label>
+          </div>
+
+          <div class="field-group hidden" id="topTextWrap">
+            <label for="inputTopText">Заголовок сверху</label>
+            <input type="text" id="inputTopText" placeholder="Напр.: РЕГИСТРАЦИЯ, 7 КЛАСС, РЕЗЕРВ" />
+          </div>
+
+          <div class="field-group hidden" id="bottomTextWrap">
+            <label for="inputBottomText">Этаж / подпись снизу</label>
+            <input type="text" id="inputBottomText" placeholder="Напр.: 2 ЭТАЖ, 4 ЭТАЖ" />
+          </div>
+        </div>
+
+        <!-- Step 2: Arrow & Duplicate -->
+        <div class="step-card">
+          <div class="step-header">
+            <span class="step-num">2</span>
+            <h3>Стрелка</h3>
+            <span class="step-hint" id="selectedArrowLabel">Вправо</span>
+          </div>
+
+          <div class="arrow-picker" id="arrowPicker"></div>
+
+          <label class="checkbox-inline dup-arrow-check">
+            <input type="checkbox" id="checkDuplicateArrow" />
+            <span>Дублировать стрелку (2 одинаковых значка)</span>
+          </label>
+        </div>
+
+        <!-- Step 3: Placement -->
+        <div class="step-card">
+          <div class="step-header">
+            <span class="step-num">3</span>
+            <h3>Где стрелка (текст — напротив)</h3>
+          </div>
+
+          <div class="placement-grid" id="placementGrid">
+            <button type="button" class="place-btn place-btn-wide" data-place="auto">Авто</button>
+            <button type="button" class="place-btn" data-place="top">Стрелка сверху</button>
+            <button type="button" class="place-btn" data-place="bottom">Стрелка снизу</button>
+            <button type="button" class="place-btn" data-place="left">Стрелка слева</button>
+            <button type="button" class="place-btn" data-place="right">Стрелка справа</button>
+            <button type="button" class="place-btn" data-place="between">В середине</button>
+            <button type="button" class="place-btn" data-place="both_sides">По бокам</button>
+          </div>
+        </div>
+
+        <!-- Compact Extra Options -->
+        <details class="extra-details" id="extraDetails">
+          <summary>Дополнительные настройки</summary>
+          <div class="extra-body">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="checkUppercase" checked />
+              <span>Переводить текст в ЗАГЛАВНЫЕ буквы</span>
+            </label>
+
+            <div class="secondary-box">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="checkSecondary" />
+                <span>Добавить 2-й блок ниже (в той же части)</span>
+              </label>
+              <div id="secondaryFields" class="secondary-fields hidden">
+                <input type="text" id="inputSecTop" placeholder="Заголовок (напр. 8-9 КЛАСС)" />
+                <textarea id="inputSecMain" rows="2" placeholder="Аудитория (напр. Г-400)"></textarea>
+                <input type="text" id="inputSecBottom" placeholder="Этаж / подпись" />
+                <select id="selectSecArrow"></select>
+                <select id="selectSecPlacement">
+                  <option value="auto">Позиция: Авто</option>
+                  <option value="bottom">Позиция: Снизу</option>
+                  <option value="top">Позиция: Сверху</option>
+                  <option value="between">Позиция: В середине (между текстом)</option>
+                  <option value="left">Позиция: Слева</option>
+                  <option value="right">Позиция: Справа</option>
+                  <option value="both_sides">Позиция: По бокам</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Export Result Modal -->
+  <div class="modal-backdrop hidden" id="exportModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Файлы Word готовы</h3>
+        <button class="btn-close" id="btnCloseModal">✕</button>
+      </div>
+      <p class="modal-desc" id="exportModalDesc"></p>
+      <div class="modal-downloads" id="modalDownloads"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btnModalOk">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pre-close Download Offer Modal -->
+  <div class="modal-backdrop hidden" id="exitModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Скачать все данные перед выходом?</h3>
+        <button class="btn-close" id="btnExitCloseX">✕</button>
+      </div>
+      <p class="modal-desc" id="exitModalDesc">
+        Перед закрытием можно сразу скачать все подготовленные указатели в Word (.docx), чтобы ничего не потерять.
+      </p>
+      <div class="modal-actions-col">
+        <button type="button" class="btn btn-primary" id="btnExitDownloadAndQuit">⬇ Скачать все DOCX и закрыть программу</button>
+        <button type="button" class="btn btn-secondary" id="btnExitDownloadOnly">⬇ Скачать все DOCX и продолжить работу</button>
+        <button type="button" class="btn btn-danger-outline" id="btnExitQuitOnly">Закрыть без скачивания</button>
+        <button type="button" class="btn btn-ghost" id="btnExitCancel">Отмена (остаться)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shutdown Completed Screen -->
+  <div class="shutdown-screen hidden" id="shutdownScreen">
+    <div class="shutdown-card">
+      <h3>Работа завершена</h3>
+      <p>Локальный сервер остановлен и не занимает память. Эту вкладку браузера можно закрыть.</p>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

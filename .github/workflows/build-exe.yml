@@ -1,0 +1,46 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Указатели.exe (локальный, без консоли)
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.models main.py
+
+      - name: Build Указатели_Сеть.exe (сетевой, с выводом IP в консоль)
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name "Указатели_Сеть" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.models --hidden-import main main_lan.py
+
+      - name: Upload EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ukazateli-windows-exe
+          path: |
+            dist/Указатели.exe
+            dist/Указатели_Сеть.exe
+
+      - name: Attach EXEs to Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Указатели.exe
+            dist/Указатели_Сеть.exe
