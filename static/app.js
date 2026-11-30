@@ -103,7 +103,7 @@
   function makeDefaultPanel(overrides = {}) {
     return {
       top_text: "",
-      main_text: "[АУДИТОРИЯ]",
+      main_text: "АУДИТОРИЯ",
       bottom_text: "",
       arrow: "right",
       arrow_placement: "auto",
@@ -153,7 +153,7 @@
       style: ["modern", "classic", "gradient"].includes(raw.style) ? raw.style : "modern",
       shared_header: typeof raw.shared_header === "string" ? raw.shared_header : "",
       left: normalizePanel(raw.left),
-      right: normalizePanel(raw.right, { top_text: "[ГРУППА 2]", main_text: "[АУД. 2]", arrow: "right" }),
+      right: normalizePanel(raw.right, { top_text: "8-9 КЛАСС", main_text: "АУД. 202", arrow: "right" }),
     };
   }
 
@@ -266,9 +266,12 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "dropdown-item";
-      btn.innerHTML = `<strong>${escapeHtml(tpl.title)}</strong><span>${escapeHtml(
+      const thumbHtml = tpl.icon
+        ? `<img class="tpl-thumb" src="${tpl.icon}" alt="" />`
+        : "";
+      btn.innerHTML = `${thumbHtml}<div class="tpl-meta"><strong>${escapeHtml(tpl.title)}</strong><span>${escapeHtml(
         tpl.description
-      )} (${tpl.sheet.format})</span>`;
+      )} (${tpl.sheet.format})</span></div>`;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const cloned = normalizeSheet(JSON.parse(JSON.stringify(tpl.sheet)));
@@ -788,7 +791,7 @@
         format: currentSheet()?.format || "A4",
         layout: "single",
         style: currentSheet()?.style || "modern",
-        left: makeDefaultPanel({ main_text: "[АУДИТОРИЯ]", arrow: "right" }),
+        left: makeDefaultPanel({ main_text: "АУДИТОРИЯ", arrow: "right" }),
       })
     );
     state.selectedIndex = state.sheets.length - 1;
@@ -1040,8 +1043,8 @@
       if (!p) return;
       if (e.target.checked) {
         p.secondary = {
-          top_text: "[ГРУППА 2]",
-          main_text: "[АУД. 2]",
+          top_text: "8-9 КЛАСС",
+          main_text: "Г-404",
           bottom_text: "",
           arrow: "none",
           arrow_placement: "auto",

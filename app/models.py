@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 PageFormat = Literal["A3", "A4"]
 SheetLayout = Literal["single", "split"]
 VisualStyle = Literal["modern", "classic", "gradient"]
-ArrowPlacement = Literal["auto", "bottom", "top", "left", "right", "between", "both_sides"]
+ArrowPlacement = Literal["auto", "bottom", "top", "left", "right", "between", "both_sides", "side_blocks"]
 
 ArrowType = Literal[
     "none",

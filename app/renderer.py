@@ -1168,6 +1168,226 @@ def _has_lower_secondary(panel: SignPanel) -> bool:
     return True
 
 
+def _should_use_side_blocks(panel: SignPanel) -> bool:
+    if panel.arrow == "none":
+        return False
+    if _extract_directional_map(_panel_to_spec(panel), panel.uppercase) is not None:
+        return False
+    if panel.arrow_placement == "side_blocks":
+        return True
+    if (
+        panel.arrow_placement == "auto"
+        and panel.arrow.startswith("stairs_")
+        and _has_lower_secondary(panel)
+        and panel.secondary is not None
+        and panel.secondary.arrow == "none"
+    ):
+        return True
+    return False
+
+
+@dataclass
+class StackedGroupPlan:
+    items: list[tuple[Optional[TextBlockMetrics], Optional[TextBlockMetrics], Optional[TextBlockMetrics], int, int]]
+    div_gap: int
+    total_h: int
+
+
+def _plan_stacked_text_groups(
+    draw: ImageDraw.ImageDraw,
+    max_w: int,
+    max_h: int,
+    specs: list[BlockSpec],
+    font_path: str,
+    forced_sub_cap: Optional[int] = None,
+    allow_2col: bool = True,
+) -> StackedGroupPlan:
+    clean_specs = [
+        s
+        for s in specs
+        if any(
+            _has_text(x)
+            for x in (s.top_text, s.main_text, s.bottom_text)
+        )
+    ]
+    if not clean_specs:
+        return StackedGroupPlan(items=[], div_gap=0, total_h=0)
+
+    n = len(clean_specs)
+    div_gap = max(22, int(max_h * 0.10)) if n >= 2 else 0
+    avail_h = max(30, max_h - div_gap * (n - 1))
+
+    # Weight height budget so a 2-line room block gets slightly more space than a 1-line block
+    weights: list[float] = []
+    for s in clean_specs:
+        tm = _normalize_text(s.main_text, s.uppercase)
+        tt = _normalize_text(s.top_text, s.uppercase)
+        tb = _normalize_text(s.bottom_text, s.uppercase)
+        m_lines = max(1, len([ln for ln in tm.splitlines() if ln.strip()])) if tm else 0
+        w_val = max(1.0, float(m_lines)) + (0.45 if tt and tm else 0.0) + (0.45 if tb and (tm or tt) else 0.0)
+        weights.append(w_val)
+    tot_w = sum(weights) or 1.0
+    if n == 2:
+        f0 = max(0.38, min(0.62, weights[0] / tot_w))
+        budgets = [int(avail_h * f0), max(24, avail_h - int(avail_h * f0))]
+    else:
+        budgets = [int(avail_h * (wt / tot_w)) for wt in weights]
+
+    def fit_one(
+        s: BlockSpec,
+        bh: int,
+        sub_cap_override: Optional[int] = None,
+        main_cap_override: Optional[int] = None,
+    ) -> tuple[Optional[TextBlockMetrics], Optional[TextBlockMetrics], Optional[TextBlockMetrics], int, int]:
+        tt = _normalize_text(s.top_text, s.uppercase)
+        tm = _normalize_text(s.main_text, s.uppercase)
+        tb = _normalize_text(s.bottom_text, s.uppercase)
+        if not tm and tt:
+            tm, tt = tt, ""
+
+        gap = max(4, int(bh * 0.045))
+        has_sub = bool(tt or tb)
+        hero_cap = int(bh * (0.58 if has_sub else 0.72))
+        if main_cap_override is not None:
+            hero_cap = min(hero_cap, main_cap_override)
+
+        sub_share = (0.25 if tt else 0.0) + (0.24 if tb else 0.0)
+        main_budget = max(18, int(bh * (1.0 - sub_share)) - gap * ((1 if tt else 0) + (1 if tb else 0)))
+        main_m = _fit_text(draw, tm, font_path, max_w, main_budget, hero_cap, allow_2col=allow_2col) if tm else None
+
+        top_cap = int(bh * 0.23) if tm else int(bh * 0.56)
+        bot_cap = int(bh * 0.22) if (tm or tt) else int(bh * 0.56)
+        if sub_cap_override is not None:
+            top_cap = min(top_cap, sub_cap_override)
+            bot_cap = min(bot_cap, sub_cap_override)
+
+        top_m = (
+            _cap_text_smaller_than_main(draw, tt, font_path, max_w, int(bh * 0.26), top_cap, main_m, 0.72)
+            if tt
+            else None
+        )
+        bot_m = (
+            _cap_text_smaller_than_main(draw, tb, font_path, max_w, int(bh * 0.25), bot_cap, main_m, 0.72)
+            if tb
+            else None
+        )
+
+        # Return spare vertical space to main_m
+        if main_m and (top_m or bot_m):
+            used_sub = (top_m.total_h if top_m else 0) + (bot_m.total_h if bot_m else 0)
+            gaps_used = gap * ((1 if top_m else 0) + (1 if bot_m else 0))
+            rem_h = max(main_budget, bh - used_sub - gaps_used)
+            if rem_h > main_m.total_h + 8:
+                main_m2 = _fit_text(draw, tm, font_path, max_w, rem_h, hero_cap, allow_2col=allow_2col)
+                if main_m2 and main_m2.font.size > main_m.font.size:
+                    main_m = main_m2
+
+        parts = [m for m in (top_m, main_m, bot_m) if m is not None]
+        tot_bh = sum(m.total_h for m in parts) + gap * max(0, len(parts) - 1)
+        return top_m, main_m, bot_m, gap, tot_bh
+
+    fitted = [fit_one(s, bh, sub_cap_override=forced_sub_cap) for s, bh in zip(clean_specs, budgets)]
+
+    # Harmonize subtitle & main font sizes across blocks for visual balance
+    if n >= 2:
+        top_sizes = [it[0].font.size for it in fitted if it[0] is not None]
+        main_sizes = [it[1].font.size for it in fitted if it[1] is not None]
+        target_sub = min(top_sizes) if top_sizes else forced_sub_cap
+        if forced_sub_cap is not None and target_sub is not None:
+            target_sub = min(target_sub, forced_sub_cap)
+        max_allowed_main = int(round(min(main_sizes) * 1.24)) if len(main_sizes) >= 2 else None
+        fitted = [
+            fit_one(s, bh, sub_cap_override=target_sub, main_cap_override=max_allowed_main)
+            for s, bh in zip(clean_specs, budgets)
+        ]
+
+    total_h = sum(it[4] for it in fitted) + div_gap * (n - 1)
+    return StackedGroupPlan(items=fitted, div_gap=div_gap, total_h=total_h)
+
+
+def _draw_stacked_text_groups(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    y_top: float,
+    max_w: int,
+    plan: StackedGroupPlan,
+    style: VisualStyle,
+    draw_divider: bool = True,
+) -> None:
+    cur_y = y_top
+    n = len(plan.items)
+    for idx, (top_m, main_m, bot_m, gap, _) in enumerate(plan.items):
+        parts = [m for m in (top_m, main_m, bot_m) if m is not None]
+        for p_idx, m in enumerate(parts):
+            _draw_text_block(draw, m, cx, cur_y, style)
+            cur_y += m.total_h + (gap if p_idx < len(parts) - 1 else 0)
+        if idx < n - 1:
+            if draw_divider:
+                div_y = int(round(cur_y + plan.div_gap / 2))
+                line_w = max(20, int(max_w * 0.80))
+                lx0 = int(cx - line_w / 2)
+                lx1 = int(cx + line_w / 2)
+                stroke = max(2, int(round(max_w * 0.0055)))
+                draw.line([(lx0, div_y), (lx1, div_y)], fill=(0, 0, 0), width=stroke)
+            cur_y += plan.div_gap
+
+
+def _render_side_blocks_panel(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    panel: SignPanel,
+    style: VisualStyle,
+) -> None:
+    x0, y0, x1, y1 = box
+    w = max(40, x1 - x0)
+    h = max(40, y1 - y0)
+    font_path = _get_font_path(style)
+
+    arrow_on_right = panel.arrow.endswith("_right") or panel.arrow == "right"
+    gap_x = int(w * 0.045)
+    arr_col_w = int(w * 0.45)
+    txt_col_w = max(40, w - arr_col_w - gap_x)
+
+    if arrow_on_right:
+        txt_x0 = x0
+        arr_x0 = x0 + txt_col_w + gap_x
+    else:
+        arr_x0 = x0
+        txt_x0 = x0 + arr_col_w + gap_x
+
+    arr_h = int(h * 0.90)
+    arr_img = render_arrow_block(
+        panel.arrow,
+        arr_col_w,
+        arr_h,
+        style=style,
+        duplicate=panel.duplicate_arrow,
+        stack_vertical=(
+            panel.arrow in ("left", "right", "left_right", "stairs_up_left", "stairs_up_right", "stairs_down_left", "stairs_down_right")
+        ),
+        expand=True,
+    )
+    canvas.paste(arr_img, (arr_x0, int(y0 + (h - arr_h) / 2)), arr_img)
+
+    specs = [_panel_to_spec(panel)]
+    if _has_lower_secondary(panel) and panel.secondary is not None:
+        specs.append(_sec_to_spec(panel.secondary, panel.uppercase))
+
+    plan = _plan_stacked_text_groups(draw, txt_col_w, h, specs, font_path, allow_2col=True)
+    if plan.items:
+        start_y = y0 + max(0, (h - plan.total_h) / 2)
+        _draw_stacked_text_groups(
+            draw,
+            txt_x0 + txt_col_w / 2,
+            start_y,
+            txt_col_w,
+            plan,
+            style,
+            draw_divider=(len(plan.items) >= 2),
+        )
+
+
 def _render_synchronized_pair(
     canvas: Image.Image,
     draw: ImageDraw.ImageDraw,
@@ -1262,6 +1482,89 @@ def _render_synchronized_pair(
     _render_sub_block(canvas, draw, box_r, spec_r, style)
 
 
+def _render_asymmetric_split_aligned(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box_l: Tuple[int, int, int, int],
+    panel_l: SignPanel,
+    box_r: Tuple[int, int, int, int],
+    panel_r: SignPanel,
+    style: VisualStyle,
+) -> None:
+    """
+    Solves asymmetric split sheets (e.g. left has 1 block, right has 2 blocks with arrow='none'):
+    stacks each side's text blocks cleanly into the upper/lower text band and aligns BOTH arrows
+    at the exact same vertical Y level and identical size—leaving ZERO empty half-column void!
+    """
+    font_path = _get_font_path(style)
+    lx0, y0, lx1, y1 = box_l
+    rx0, _, rx1, _ = box_r
+    col_w = min(lx1 - lx0, rx1 - rx0)
+    ch = y1 - y0
+
+    arrows_on_top = (panel_l.arrow_placement == "top") or (panel_r.arrow_placement == "top")
+    is_horiz = (
+        panel_l.arrow in ("left", "right", "left_right")
+        and panel_r.arrow in ("left", "right", "left_right")
+    )
+    arr_h = int(ch * (0.29 if is_horiz else 0.34))
+    arr_w = int(col_w * 0.94)
+    gap_y = int(ch * 0.035)
+    text_band_h = max(40, ch - arr_h - gap_y)
+
+    specs_l = [_panel_to_spec(panel_l)]
+    if _has_lower_secondary(panel_l) and panel_l.secondary is not None:
+        specs_l.append(_sec_to_spec(panel_l.secondary, panel_l.uppercase))
+
+    specs_r = [_panel_to_spec(panel_r)]
+    if _has_lower_secondary(panel_r) and panel_r.secondary is not None:
+        specs_r.append(_sec_to_spec(panel_r.secondary, panel_r.uppercase))
+
+    plan_l = _plan_stacked_text_groups(draw, col_w, text_band_h, specs_l, font_path, allow_2col=False)
+    plan_r = _plan_stacked_text_groups(draw, col_w, text_band_h, specs_r, font_path, allow_2col=False)
+
+    # Match subtitle font sizes across Left and Right halves
+    sub_sizes = [
+        it[0].font.size
+        for pl in (plan_l, plan_r)
+        for it in pl.items
+        if it[0] is not None
+    ]
+    if sub_sizes:
+        min_sub = min(sub_sizes)
+        plan_l = _plan_stacked_text_groups(draw, col_w, text_band_h, specs_l, font_path, forced_sub_cap=min_sub, allow_2col=False)
+        plan_r = _plan_stacked_text_groups(draw, col_w, text_band_h, specs_r, font_path, forced_sub_cap=min_sub, allow_2col=False)
+
+    if arrows_on_top:
+        arr_y = y0
+        text_y0 = y0 + arr_h + gap_y
+    else:
+        text_y0 = y0
+        arr_y = y1 - arr_h
+
+    for bx0, bx1, pnl, tplan in ((lx0, lx1, panel_l, plan_l), (rx0, rx1, panel_r, plan_r)):
+        bw = bx1 - bx0
+        if tplan.items:
+            _draw_stacked_text_groups(
+                draw,
+                bx0 + bw / 2,
+                text_y0 + max(0, (text_band_h - tplan.total_h) / 2),
+                bw,
+                tplan,
+                style,
+                draw_divider=(len(tplan.items) >= 2),
+            )
+        arr_img = render_arrow_block(
+            pnl.arrow,
+            arr_w,
+            arr_h,
+            style=style,
+            duplicate=pnl.duplicate_arrow,
+            expand=True,
+        )
+        canvas.paste(arr_img, (int(bx0 + (bw - arr_w) / 2), int(arr_y)), arr_img)
+
+
 def _render_panel(
     canvas: Image.Image,
     draw: ImageDraw.ImageDraw,
@@ -1269,6 +1572,10 @@ def _render_panel(
     panel: SignPanel,
     style: VisualStyle,
 ) -> None:
+    if _should_use_side_blocks(panel):
+        _render_side_blocks_panel(canvas, draw, box, panel, style)
+        return
+
     x0, y0, x1, y1 = box
     spec = _panel_to_spec(panel)
     if not _has_lower_secondary(panel):
@@ -1329,8 +1636,38 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
 
     left_sec = _has_lower_secondary(sheet.left)
     right_sec = _has_lower_secondary(sheet.right)
+    left_side_blk = _should_use_side_blocks(sheet.left)
+    right_side_blk = _should_use_side_blocks(sheet.right)
 
-    if left_sec or right_sec:
+    # Asymmetric split with arrow="none" on the secondary block -> stack text groups & keep arrows aligned
+    can_asym_align = (
+        (left_sec != right_sec)
+        and not left_side_blk
+        and not right_side_blk
+        and sheet.left.arrow != "none"
+        and sheet.right.arrow != "none"
+        and _extract_directional_map(_panel_to_spec(sheet.left), sheet.left.uppercase) is None
+        and _extract_directional_map(_panel_to_spec(sheet.right), sheet.right.uppercase) is None
+        and sheet.left.arrow_placement not in ("left", "right", "both_sides")
+        and sheet.right.arrow_placement not in ("left", "right", "both_sides")
+        and (
+            (right_sec and sheet.right.secondary is not None and sheet.right.secondary.arrow == "none")
+            or (left_sec and sheet.left.secondary is not None and sheet.left.secondary.arrow == "none")
+        )
+    )
+    if can_asym_align:
+        _render_asymmetric_split_aligned(
+            canvas,
+            draw,
+            (lx0, content_y0, lx1, content_y1),
+            sheet.left,
+            (rx0, content_y0, rx1, content_y1),
+            sheet.right,
+            sheet.style,
+        )
+        return canvas
+
+    if (left_sec and not left_side_blk) or (right_sec and not right_side_blk):
         ch = content_y1 - content_y0
         mid_gap = int(ch * 0.045)
         half_h = (ch - mid_gap) // 2
@@ -1350,9 +1687,12 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
         bot_y0 = content_y0 + half_h + mid_gap
         bot_l = (lx0, bot_y0, lx1, content_y1)
         bot_r = (rx0, bot_y0, rx1, content_y1)
-        sec_l_spec = _sec_to_spec(sheet.left.secondary, sheet.left.uppercase) if left_sec and sheet.left.secondary else None
-        sec_r_spec = _sec_to_spec(sheet.right.secondary, sheet.right.uppercase) if right_sec and sheet.right.secondary else None
+        sec_l_spec = _sec_to_spec(sheet.left.secondary, sheet.left.uppercase) if left_sec and not left_side_blk and sheet.left.secondary else None
+        sec_r_spec = _sec_to_spec(sheet.right.secondary, sheet.right.uppercase) if right_sec and not right_side_blk and sheet.right.secondary else None
         _render_synchronized_pair(canvas, draw, bot_l, sec_l_spec, bot_r, sec_r_spec, sheet.style)
+    elif left_side_blk or right_side_blk:
+        _render_panel(canvas, draw, (lx0, content_y0, lx1, content_y1), sheet.left, sheet.style)
+        _render_panel(canvas, draw, (rx0, content_y0, rx1, content_y1), sheet.right, sheet.style)
     else:
         _render_synchronized_pair(
             canvas,
