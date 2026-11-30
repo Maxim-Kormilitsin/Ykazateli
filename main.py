@@ -8,12 +8,25 @@ import threading
 import time
 import webbrowser
 
+import tempfile
+import traceback
+
 # In PyInstaller --noconsole mode on Windows, sys.stdout/stderr are None.
 # Redirect them to devnull so uvicorn / starlette never fail on stream writes.
 if sys.stdout is None:
-    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="replace")
+elif hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 if sys.stderr is None:
-    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
+elif hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 import uvicorn
 
@@ -85,6 +98,7 @@ def run_app(lan_mode: bool = False) -> None:
         host=bind_host,
         port=port,
         log_level="warning",
+        timeout_keep_alive=30,
         log_config=None if not lan_mode else uvicorn.config.LOGGING_CONFIG,
     )
     server = uvicorn.Server(config)
@@ -96,7 +110,16 @@ def run_app(lan_mode: bool = False) -> None:
         daemon=True,
     ).start()
 
-    server.run()
+    try:
+        server.run()
+    except Exception:
+        try:
+            log_path = os.path.join(tempfile.gettempdir(), "ykazateli_error.log")
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        raise
 
 
 def main() -> None:

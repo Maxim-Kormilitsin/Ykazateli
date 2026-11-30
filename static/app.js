@@ -1151,7 +1151,7 @@
       closeExitModal();
       const ok = await exportAllDocx({ silentModal: true });
       if (ok) {
-        setTimeout(() => shutdownAndClose(), 750);
+        setTimeout(() => shutdownAndClose(), 1200);
       }
     });
     document.getElementById("btnExitDownloadOnly").addEventListener("click", async () => {
@@ -1402,12 +1402,23 @@
     } catch (_) {}
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !state.isShuttingDown) {
+      sendPing();
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (!state.isShuttingDown) {
+      sendPing();
+    }
+  });
+
   async function init() {
     const hadStored = loadState();
     state.hasUnexportedData = hadStored && state.sheets.length > 0;
     wireEvents();
     sendPing();
-    setInterval(sendPing, 2000);
+    setInterval(sendPing, 5000);
     await Promise.all([
       fetchArrows(currentSheet()?.style || "modern"),
       fetchTemplates(),

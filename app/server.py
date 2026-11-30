@@ -43,6 +43,9 @@ _active_clients: dict[str, float] = {}
 _had_client = False
 _shutdown_timer: threading.Timer | None = None
 _shutdown_started = False
+_inflight_requests = 0
+_last_http_activity = time.monotonic()
+CLIENT_STALE_SECONDS = 90.0
 
 
 def _perform_shutdown_now() -> None:
@@ -55,12 +58,12 @@ def _perform_shutdown_now() -> None:
     if srv is not None:
         srv.should_exit = True
     # Force exit after a brief moment in case HTTP keep-alive sockets linger
-    t = threading.Timer(0.9, lambda: os._exit(0))
+    t = threading.Timer(1.2, lambda: os._exit(0))
     t.daemon = True
     t.start()
 
 
-def _schedule_grace_shutdown(delay: float = 1.4) -> None:
+def _schedule_grace_shutdown(delay: float = 2.6) -> None:
     global _shutdown_timer
     if not getattr(app.state, "auto_shutdown_enabled", False):
         return
@@ -77,18 +80,25 @@ def _schedule_grace_shutdown(delay: float = 1.4) -> None:
 def _check_and_shutdown() -> None:
     now = time.monotonic()
     with _clients_lock:
-        stale = [k for k, ts in _active_clients.items() if now - ts > 12.0]
-        for k in stale:
-            _active_clients.pop(k, None)
-        should_stop = _had_client and len(_active_clients) == 0
-    if should_stop:
+        if _inflight_requests > 0 or (now - _last_http_activity < 2.2):
+            reschedule = True
+            should_stop = False
+        else:
+            reschedule = False
+            stale = [k for k, ts in _active_clients.items() if now - ts > CLIENT_STALE_SECONDS]
+            for k in stale:
+                _active_clients.pop(k, None)
+            should_stop = _had_client and len(_active_clients) == 0
+    if reschedule:
+        _schedule_grace_shutdown(2.0)
+    elif should_stop:
         _perform_shutdown_now()
 
 
 def start_client_watchdog() -> None:
     def _loop() -> None:
         while True:
-            time.sleep(2.5)
+            time.sleep(3.0)
             if not getattr(app.state, "auto_shutdown_enabled", False):
                 continue
             now = time.monotonic()
@@ -96,7 +106,9 @@ def start_client_watchdog() -> None:
             with _clients_lock:
                 if _shutdown_started:
                     return
-                stale = [k for k, ts in _active_clients.items() if now - ts > 12.0]
+                if _inflight_requests > 0 or (now - _last_http_activity < 4.0):
+                    continue
+                stale = [k for k, ts in _active_clients.items() if now - ts > CLIENT_STALE_SECONDS]
                 for k in stale:
                     _active_clients.pop(k, None)
                 if _had_client and len(_active_clients) == 0:
@@ -145,9 +157,27 @@ def get_lan_ips() -> list[str]:
 
 
 @app.middleware("http")
-async def disable_static_cache(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
+async def request_lifecycle_and_cache(request: Request, call_next):
+    global _inflight_requests, _last_http_activity, _shutdown_timer
+    path = request.url.path
+    is_exit_signal = path in ("/api/client/bye", "/api/shutdown")
+
+    with _clients_lock:
+        _inflight_requests += 1
+        if not is_exit_signal:
+            _last_http_activity = time.monotonic()
+            if _shutdown_timer is not None:
+                _shutdown_timer.cancel()
+                _shutdown_timer = None
+    try:
+        response = await call_next(request)
+    finally:
+        with _clients_lock:
+            _inflight_requests = max(0, _inflight_requests - 1)
+            if not is_exit_signal:
+                _last_http_activity = time.monotonic()
+
+    if path == "/" or path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return response
 
@@ -197,10 +227,12 @@ async def _read_tab_id(request: Request) -> str:
 
 @app.post("/api/client/ping")
 async def client_ping(request: Request) -> JSONResponse:
-    global _had_client, _shutdown_timer
+    global _had_client, _shutdown_timer, _last_http_activity
     tab_id = await _read_tab_id(request) or f"anon-{request.client.host if request.client else 'local'}"
     with _clients_lock:
-        _active_clients[tab_id] = time.monotonic()
+        now = time.monotonic()
+        _active_clients[tab_id] = now
+        _last_http_activity = now
         _had_client = True
         if _shutdown_timer is not None:
             _shutdown_timer.cancel()
@@ -217,21 +249,21 @@ async def client_bye(request: Request) -> JSONResponse:
             _active_clients.pop(tab_id, None)
         empty_now = _had_client and len(_active_clients) == 0
     if empty_now:
-        _schedule_grace_shutdown(1.4)
+        _schedule_grace_shutdown(2.6)
     return JSONResponse({"ok": True})
 
 
 @app.post("/api/shutdown")
 async def shutdown_app() -> JSONResponse:
     if getattr(app.state, "auto_shutdown_enabled", False):
-        t = threading.Timer(0.25, _perform_shutdown_now)
+        t = threading.Timer(0.35, _perform_shutdown_now)
         t.daemon = True
         t.start()
     return JSONResponse({"ok": True})
 
 
 @app.get("/api/arrows")
-async def get_arrows(style: VisualStyle = Query("modern")) -> JSONResponse:
+def get_arrows(style: VisualStyle = Query("modern")) -> JSONResponse:
     items = []
     for item in ARROW_CATALOG:
         items.append(
@@ -484,7 +516,7 @@ def _template_icon_data_url(sheet_json: str) -> str:
 
 
 @app.get("/api/templates")
-async def get_templates() -> JSONResponse:
+def get_templates() -> JSONResponse:
     templates = [
         {
             "id": "tpl-reg-plain",
@@ -850,8 +882,11 @@ async def get_templates() -> JSONResponse:
 
 
 @app.post("/api/preview")
-async def preview_sheet(sheet: SheetConfig) -> Response:
-    png_bytes = render_sheet_png_bytes(sheet, mode="preview")
+def preview_sheet(sheet: SheetConfig) -> Response:
+    try:
+        png_bytes = render_sheet_png_bytes(sheet, mode="preview")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ошибка генерации предпросмотра: {exc}") from exc
     return Response(
         content=png_bytes,
         media_type="image/png",
@@ -860,13 +895,17 @@ async def preview_sheet(sheet: SheetConfig) -> Response:
 
 
 @app.post("/api/export/docx")
-async def export_docx(req: ExportRequest) -> Response:
+def export_docx(req: ExportRequest) -> Response:
     fmt: PageFormat = req.format_filter or "A4"
     matching = [s for s in req.sheets if s.format == fmt]
     if not matching:
         raise HTTPException(status_code=400, detail=f"Нет листов формата {fmt} для экспорта.")
 
-    docx_bytes = build_docx_bytes(req.sheets, fmt)
+    try:
+        docx_bytes = build_docx_bytes(req.sheets, fmt)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ошибка сборки DOCX: {exc}") from exc
+
     utf8_name = f"указатели_{fmt}.docx"
     ascii_name = f"ykazateli_{fmt}.docx"
     disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name)}"

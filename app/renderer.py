@@ -21,20 +21,26 @@ from app.models import (
 )
 
 
+from functools import lru_cache
+
 FONT_PATHS = {
     "modern": [
         r"C:\Windows\Fonts\arialbd.ttf",
         r"C:\Windows\Fonts\segoeuib.ttf",
         r"C:\Windows\Fonts\tahomabd.ttf",
+        r"C:\Windows\Fonts\calibrib.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
     ],
     "classic": [
         r"C:\Windows\Fonts\ariblk.ttf",
         r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
     ],
     "gradient": [
         r"C:\Windows\Fonts\ariblk.ttf",
         r"C:\Windows\Fonts\impact.ttf",
         r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
     ],
 }
 
@@ -43,7 +49,39 @@ def _get_font_path(style: VisualStyle) -> str:
     for path in FONT_PATHS.get(style, FONT_PATHS["modern"]):
         if os.path.exists(path):
             return path
-    return r"C:\Windows\Fonts\arialbd.ttf"
+    for fallback in (
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\tahoma.ttf",
+    ):
+        if os.path.exists(fallback):
+            return fallback
+    return ""
+
+
+@lru_cache(maxsize=256)
+def _load_font(font_path: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    sz = max(8, int(size))
+    if font_path:
+        try:
+            return ImageFont.truetype(font_path, sz)
+        except OSError:
+            pass
+    for fallback in (
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+    ):
+        if os.path.exists(fallback):
+            try:
+                return ImageFont.truetype(fallback, sz)
+            except OSError:
+                continue
+    try:
+        return ImageFont.load_default(size=sz)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 # Printable canvas dimensions in pixels
@@ -112,7 +150,7 @@ def _measure_multiline(
     font_size: int,
     line_gap_ratio: float = 0.14,
 ) -> TextBlockMetrics:
-    font = ImageFont.truetype(font_path, max(8, font_size))
+    font = _load_font(font_path, max(8, font_size))
     widths: list[int] = []
     heights: list[int] = []
     ref_bbox = draw.textbbox((0, 0), "АБВГ890", font=font)
