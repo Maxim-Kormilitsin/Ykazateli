@@ -296,19 +296,28 @@
       "summaryPill"
     ).innerHTML = `Листов: <strong>${total}</strong> · A3: <strong>${a3}</strong> · A4: <strong>${a4}</strong>`;
 
-    const btn = document.getElementById("btnExport");
-    const lbl = document.getElementById("btnExportLabel");
+    const btnPdf = document.getElementById("btnExportPdf");
+    const lblPdf = document.getElementById("btnExportPdfLabel");
+    const btnDocx = document.getElementById("btnExport");
+    const lblDocx = document.getElementById("btnExportLabel");
     const btnSaveCfg = document.getElementById("btnSaveConfig");
-    btn.disabled = total === 0;
+    if (btnPdf) btnPdf.disabled = total === 0;
+    if (btnDocx) btnDocx.disabled = total === 0;
     if (btnSaveCfg) btnSaveCfg.disabled = total === 0;
-    if (a3 > 0 && a4 > 0) {
-      lbl.textContent = `Скачать 2 DOCX (А3 + А4)`;
-    } else if (a3 > 0) {
-      lbl.textContent = `Скачать DOCX (А3 · ${a3})`;
-    } else if (a4 > 0) {
-      lbl.textContent = `Скачать DOCX (А4 · ${a4})`;
-    } else {
-      lbl.textContent = "Скачать DOCX";
+
+    if (lblPdf) {
+      if (a3 > 0 && a4 > 0) {
+        lblPdf.textContent = "Скачать 2 PDF (А3 + А4)";
+      } else if (a3 > 0) {
+        lblPdf.textContent = `Скачать PDF (А3 · ${a3})`;
+      } else if (a4 > 0) {
+        lblPdf.textContent = `Скачать PDF (А4 · ${a4})`;
+      } else {
+        lblPdf.textContent = "Скачать PDF";
+      }
+    }
+    if (lblDocx) {
+      lblDocx.textContent = a3 > 0 && a4 > 0 ? "2 DOCX" : "DOCX";
     }
   }
 
@@ -702,7 +711,7 @@
     a.remove();
   }
 
-  async function exportAllDocx(opts = {}) {
+  async function exportAllFiles(kind = "pdf", opts = {}) {
     const a3Count = state.sheets.filter((s) => s.format === "A3").length;
     const a4Count = state.sheets.filter((s) => s.format === "A4").length;
     const formats = [];
@@ -710,11 +719,17 @@
     if (a4Count > 0) formats.push("A4");
     if (formats.length === 0) return false;
 
-    const btn = document.getElementById("btnExport");
-    const lbl = document.getElementById("btnExportLabel");
-    const prevLabel = lbl.textContent;
-    btn.disabled = true;
-    lbl.textContent = "Генерация...";
+    const isPdf = kind === "pdf";
+    const endpoint = isPdf ? "/api/export/pdf" : "/api/export/docx";
+    const ext = isPdf ? "pdf" : "docx";
+    const btnPdf = document.getElementById("btnExportPdf");
+    const btnDocx = document.getElementById("btnExport");
+    const activeLbl = document.getElementById(isPdf ? "btnExportPdfLabel" : "btnExportLabel");
+    const prevLabel = activeLbl ? activeLbl.textContent : "";
+
+    if (btnPdf) btnPdf.disabled = true;
+    if (btnDocx) btnDocx.disabled = true;
+    if (activeLbl) activeLbl.textContent = "Генерация...";
 
     Object.values(state.lastExportBlobs).forEach((entry) => {
       if (entry && entry.url) URL.revokeObjectURL(entry.url);
@@ -723,15 +738,15 @@
 
     try {
       for (const fmt of formats) {
-        const res = await fetch("/api/export/docx", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sheets: state.sheets, format_filter: fmt }),
         });
-        if (!res.ok) throw new Error(`Ошибка генерации ${fmt}`);
+        if (!res.ok) throw new Error(`Ошибка генерации ${ext.toUpperCase()} ${fmt}`);
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
-        const filename = fmt === "A3" ? "указатели_А3.docx" : "указатели_А4.docx";
+        const filename = fmt === "A3" ? `указатели_А3.${ext}` : `указатели_А4.${ext}`;
         const count = fmt === "A3" ? a3Count : a4Count;
         state.lastExportBlobs[fmt] = { url, filename, count };
       }
@@ -743,31 +758,49 @@
 
       state.hasUnexportedData = false;
       if (!opts.silentModal) {
-        openExportModal(formats);
+        openExportModal(formats, kind);
       }
       return true;
     } catch (err) {
       console.error(err);
-      showToast("Не удалось сгенерировать DOCX");
+      showToast(`Не удалось сгенерировать ${ext.toUpperCase()}`);
       return false;
     } finally {
-      btn.disabled = false;
-      lbl.textContent = prevLabel;
+      if (btnPdf) btnPdf.disabled = false;
+      if (btnDocx) btnDocx.disabled = false;
+      if (activeLbl) activeLbl.textContent = prevLabel;
       renderSummary();
     }
   }
 
-  function openExportModal(formats) {
+  function exportAllPdf(opts = {}) {
+    return exportAllFiles("pdf", opts);
+  }
+
+  function exportAllDocx(opts = {}) {
+    return exportAllFiles("docx", opts);
+  }
+
+  function openExportModal(formats, kind = "pdf") {
     const modal = document.getElementById("exportModal");
+    const titleEl = document.getElementById("exportModalTitle");
     const desc = document.getElementById("exportModalDesc");
     const list = document.getElementById("modalDownloads");
+    const isPdf = kind === "pdf";
+
+    if (titleEl) {
+      titleEl.textContent = isPdf ? "Файлы PDF готовы" : "Файлы Word готовы";
+    }
 
     if (formats.length === 2) {
-      desc.textContent =
-        "Сформированы 2 файла Word с точным масштабом страниц А3 и А4 (альбомная ориентация). Загрузка запущена автоматически:";
+      desc.textContent = isPdf
+        ? "Сформированы 2 PDF-файла с точным масштабом страниц А3 и А4 (альбомная ориентация, без белых полос). Загрузка запущена автоматически:"
+        : "Сформированы 2 файла Word с точным масштабом страниц А3 и А4 (альбомная ориентация). Загрузка запущена автоматически:";
     } else {
       const fmt = formats[0];
-      desc.textContent = `Файл Word формата ${fmt} (альбомная ориентация) сформирован и отправлен на скачивание.`;
+      desc.textContent = isPdf
+        ? `PDF-файл формата ${fmt} (альбомная ориентация, без полос) сформирован и отправлен на скачивание.`
+        : `Файл Word формата ${fmt} (альбомная ориентация) сформирован и отправлен на скачивание.`;
     }
 
     list.innerHTML = "";
@@ -1093,7 +1126,9 @@
       }
     });
 
-    // Export DOCX
+    // Export PDF / DOCX
+    const btnPdf = document.getElementById("btnExportPdf");
+    if (btnPdf) btnPdf.addEventListener("click", () => exportAllPdf());
     document.getElementById("btnExport").addEventListener("click", () => exportAllDocx());
     document.getElementById("btnCloseModal").addEventListener("click", () => {
       document.getElementById("exportModal").classList.add("hidden");
@@ -1149,15 +1184,22 @@
     });
     document.getElementById("btnExitDownloadAndQuit").addEventListener("click", async () => {
       closeExitModal();
-      const ok = await exportAllDocx({ silentModal: true });
+      const ok = await exportAllPdf({ silentModal: true });
       if (ok) {
         setTimeout(() => shutdownAndClose(), 1200);
       }
     });
     document.getElementById("btnExitDownloadOnly").addEventListener("click", async () => {
       closeExitModal();
-      await exportAllDocx();
+      await exportAllPdf();
     });
+    const btnExitDocx = document.getElementById("btnExitDownloadDocx");
+    if (btnExitDocx) {
+      btnExitDocx.addEventListener("click", async () => {
+        closeExitModal();
+        await exportAllDocx();
+      });
+    }
     document.getElementById("btnExitSaveConfig").addEventListener("click", () => {
       closeExitModal();
       exportConfigFile();
@@ -1299,20 +1341,23 @@
     const desc = document.getElementById("exitModalDesc");
     const btnDlQuit = document.getElementById("btnExitDownloadAndQuit");
     const btnDlOnly = document.getElementById("btnExitDownloadOnly");
+    const btnDlDocx = document.getElementById("btnExitDownloadDocx");
     const btnSaveCfg = document.getElementById("btnExitSaveConfig");
     const count = state.sheets.length;
 
     if (count > 0) {
       desc.textContent = state.hasUnexportedData
-        ? `У вас подготовлено листов: ${count}. Скачать готовые файлы Word (.docx) или сохранить конфигурацию перед закрытием?`
-        : `Подготовлено листов: ${count}. Вы можете ещё раз скачать файлы Word (.docx), сохранить конфигурацию или завершить работу.`;
+        ? `У вас подготовлено листов: ${count}. Скачать готовые файлы PDF или сохранить конфигурацию перед закрытием?`
+        : `Подготовлено листов: ${count}. Вы можете ещё раз скачать файлы PDF/Word, сохранить конфигурацию или завершить работу.`;
       btnDlQuit.classList.remove("hidden");
       btnDlOnly.classList.remove("hidden");
+      if (btnDlDocx) btnDlDocx.classList.remove("hidden");
       btnSaveCfg.classList.remove("hidden");
     } else {
       desc.textContent = "Листов нет. Завершить работу программы?";
       btnDlQuit.classList.add("hidden");
       btnDlOnly.classList.add("hidden");
+      if (btnDlDocx) btnDlDocx.classList.add("hidden");
       btnSaveCfg.classList.add("hidden");
     }
     modal.classList.remove("hidden");

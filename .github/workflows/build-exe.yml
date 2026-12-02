@@ -28,11 +28,11 @@ jobs:
 
       - name: Build Указатели.exe (локальный, без консоли)
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.models main.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models main.py
 
       - name: Build Указатели_Сеть.exe (сетевой, с выводом IP в консоль)
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name "Указатели_Сеть" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.models --hidden-import main main_lan.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --name "Указатели_Сеть" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models --hidden-import main main_lan.py
 
       - name: Prepare release EXE copies
         shell: pwsh

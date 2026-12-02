@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw
 from app.arrows import render_arrow_image
 from app.docx_builder import build_docx_bytes
 from app.models import ARROW_CATALOG, ArrowType, ExportRequest, PageFormat, SheetConfig, VisualStyle
+from app.pdf_builder import build_pdf_bytes
 from app.renderer import render_sheet_png_bytes
 
 
@@ -913,5 +914,28 @@ def export_docx(req: ExportRequest) -> Response:
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": disposition},
+    )
+
+
+@app.post("/api/export/pdf")
+def export_pdf(req: ExportRequest) -> Response:
+    fmt: PageFormat = req.format_filter or "A4"
+    matching = [s for s in req.sheets if s.format == fmt]
+    if not matching:
+        raise HTTPException(status_code=400, detail=f"Нет листов формата {fmt} для экспорта.")
+
+    try:
+        pdf_bytes = build_pdf_bytes(req.sheets, fmt)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ошибка сборки PDF: {exc}") from exc
+
+    utf8_name = f"указатели_{fmt}.pdf"
+    ascii_name = f"ykazateli_{fmt}.pdf"
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name)}"
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={"Content-Disposition": disposition},
     )

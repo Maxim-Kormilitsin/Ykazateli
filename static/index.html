@@ -12,7 +12,7 @@
       <div class="logo-badge">МЭИ</div>
       <div>
         <h1 class="app-title">Конструктор указателей</h1>
-        <p class="app-subtitle">Выберите листы, введите аудиторию, укажите стрелку — скачайте готовый Word</p>
+        <p class="app-subtitle">Выберите листы, введите аудиторию, укажите стрелку — скачайте готовый PDF или Word</p>
       </div>
     </div>
 
@@ -22,9 +22,13 @@
         <span id="networkPillText">Сеть: —</span>
       </button>
       <div class="summary-pill" id="summaryPill">Листов: <strong>0</strong></div>
-      <button class="btn btn-primary" id="btnExport">
+      <button class="btn btn-primary" id="btnExportPdf" title="Скачать готовый PDF для печати (без полос)">
         <span>⬇</span>
-        <span id="btnExportLabel">Скачать DOCX</span>
+        <span id="btnExportPdfLabel">Скачать PDF</span>
+      </button>
+      <button class="btn btn-secondary btn-sm" id="btnExport" title="Скачать редактируемый Word (.docx)">
+        <span>⬇</span>
+        <span id="btnExportLabel">DOCX</span>
       </button>
       <button type="button" class="btn btn-secondary btn-sm" id="btnExitApp" title="Сохранить указатели и завершить работу программы">Выход</button>
     </div>
@@ -264,7 +268,7 @@
   <div class="modal-backdrop hidden" id="exportModal">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Файлы Word готовы</h3>
+        <h3 id="exportModalTitle">Файлы готовы</h3>
         <button class="btn-close" id="btnCloseModal">✕</button>
       </div>
       <p class="modal-desc" id="exportModalDesc"></p>
@@ -283,11 +287,12 @@
         <button class="btn-close" id="btnExitCloseX">✕</button>
       </div>
       <p class="modal-desc" id="exitModalDesc">
-        Перед закрытием можно сразу скачать все подготовленные указатели в Word (.docx), чтобы ничего не потерять.
+        Перед закрытием можно сразу скачать все подготовленные указатели в PDF, чтобы ничего не потерять.
       </p>
       <div class="modal-actions-col">
-        <button type="button" class="btn btn-primary" id="btnExitDownloadAndQuit">⬇ Скачать все DOCX и закрыть программу</button>
-        <button type="button" class="btn btn-secondary" id="btnExitDownloadOnly">⬇ Скачать все DOCX и продолжить работу</button>
+        <button type="button" class="btn btn-primary" id="btnExitDownloadAndQuit">⬇ Скачать все PDF и закрыть программу</button>
+        <button type="button" class="btn btn-secondary" id="btnExitDownloadOnly">⬇ Скачать все PDF и продолжить работу</button>
+        <button type="button" class="btn btn-secondary" id="btnExitDownloadDocx">⬇ Скачать в Word (.docx)</button>
         <button type="button" class="btn btn-secondary" id="btnExitSaveConfig">💾 Сохранить конфигурацию (.json) для переноса</button>
         <button type="button" class="btn btn-danger-outline" id="btnExitQuitOnly">Закрыть без скачивания</button>
         <button type="button" class="btn btn-ghost" id="btnExitCancel">Отмена (остаться)</button>

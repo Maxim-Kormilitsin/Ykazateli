@@ -1748,5 +1748,9 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
 def render_sheet_png_bytes(sheet: SheetConfig, mode: str = "preview") -> bytes:
     img = render_sheet_image(sheet, mode=mode)
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=(mode == "print"))
+    if mode == "print":
+        dpi = (240, 240) if sheet.format == "A3" else (250, 250)
+        img.save(buf, format="PNG", dpi=dpi, optimize=True)
+    else:
+        img.save(buf, format="PNG")
     return buf.getvalue()

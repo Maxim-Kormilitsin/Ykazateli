@@ -21,6 +21,7 @@ echo [1/2] Сборка локальной версии: dist\Указатели
     --hidden-import app.arrows ^
     --hidden-import app.renderer ^
     --hidden-import app.docx_builder ^
+    --hidden-import app.pdf_builder ^
     --hidden-import app.models ^
     main.py
 
@@ -44,6 +45,7 @@ echo [2/2] Сборка сетевой версии: dist\Указатели_С�
     --hidden-import app.arrows ^
     --hidden-import app.renderer ^
     --hidden-import app.docx_builder ^
+    --hidden-import app.pdf_builder ^
     --hidden-import app.models ^
     --hidden-import main ^
     main_lan.py
