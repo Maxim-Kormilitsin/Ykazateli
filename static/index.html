@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Конструктор указателей МЭИ</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.4.2" />
 </head>
 <body>
   <header class="topbar">
@@ -139,6 +139,13 @@
         </label>
         <div id="sharedHeaderWrap" class="hidden" style="margin-top:6px;">
           <input type="text" id="inputSharedHeader" placeholder="Напр.: 8-9 КЛАСС или 3 ЭТАЖ" />
+        </div>
+        <label class="checkbox-inline split-hdr-toggle">
+          <input type="checkbox" id="checkSharedFooter" />
+          <span>Общий текст снизу на весь лист</span>
+        </label>
+        <div id="sharedFooterWrap" class="hidden" style="margin-top:6px;">
+          <textarea id="inputSharedFooter" rows="2" placeholder="Напр.: ПРОХОД ЧЕРЕЗ 2 ЭТАЖ"></textarea>
         </div>
       </div>
 
@@ -326,6 +333,6 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=1.4.2"></script>
 </body>
 </html>

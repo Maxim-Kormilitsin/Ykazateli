@@ -114,6 +114,7 @@ class SheetConfig(BaseModel):
     layout: SheetLayout = "single"
     style: VisualStyle = "modern"
     shared_header: str = ""
+    shared_footer: str = ""
     left: SignPanel = Field(default_factory=SignPanel)
     right: SignPanel = Field(
         default_factory=lambda: SignPanel(

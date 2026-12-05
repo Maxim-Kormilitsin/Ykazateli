@@ -152,6 +152,7 @@
       layout: raw.layout === "split" ? "split" : "single",
       style: ["modern", "classic", "gradient"].includes(raw.style) ? raw.style : "modern",
       shared_header: typeof raw.shared_header === "string" ? raw.shared_header : "",
+      shared_footer: typeof raw.shared_footer === "string" ? raw.shared_footer : "",
       left: normalizePanel(raw.left),
       right: normalizePanel(raw.right, { top_text: "8-9 КЛАСС", main_text: "АУД. 202", arrow: "right" }),
     };
@@ -570,6 +571,8 @@
     document.getElementById("bottomTextWrap").classList.toggle("hidden", !hasBottom);
   }
 
+  let lastRenderedSheetId = null;
+
   function renderInspector() {
     const sh = currentSheet();
     const hasSheet = Boolean(sh);
@@ -577,16 +580,24 @@
     document.getElementById("inspectorScroll").classList.toggle("hidden", !hasSheet);
     const splitCtrls = document.getElementById("splitControls");
     if (!sh) {
+      lastRenderedSheetId = null;
       splitCtrls.classList.add("hidden");
       return;
     }
 
+    const sameSheet = lastRenderedSheetId === sh.id;
+    lastRenderedSheetId = sh.id;
     splitCtrls.classList.toggle("hidden", sh.layout !== "split");
 
-    const hasShared = Boolean((sh.shared_header || "").trim());
+    const hasShared = Boolean((sh.shared_header || "").trim()) || (sameSheet && document.getElementById("checkSharedHeader").checked);
     document.getElementById("checkSharedHeader").checked = hasShared;
     document.getElementById("sharedHeaderWrap").classList.toggle("hidden", !hasShared);
     document.getElementById("inputSharedHeader").value = sh.shared_header || "";
+
+    const hasSharedFooter = Boolean((sh.shared_footer || "").trim()) || (sameSheet && document.getElementById("checkSharedFooter").checked);
+    document.getElementById("checkSharedFooter").checked = hasSharedFooter;
+    document.getElementById("sharedFooterWrap").classList.toggle("hidden", !hasSharedFooter);
+    document.getElementById("inputSharedFooter").value = sh.shared_footer || "";
 
     document.getElementById("tabLeft").classList.toggle("active", state.activeSide === "left");
     document.getElementById("tabRight").classList.toggle("active", state.activeSide === "right");
@@ -948,6 +959,25 @@
     document.getElementById("inputSharedHeader").addEventListener("input", (e) => {
       if (!currentSheet()) return;
       currentSheet().shared_header = e.target.value;
+      onPanelEdited();
+    });
+
+    document.getElementById("checkSharedFooter").addEventListener("change", (e) => {
+      if (!currentSheet()) return;
+      const wrap = document.getElementById("sharedFooterWrap");
+      wrap.classList.toggle("hidden", !e.target.checked);
+      if (!e.target.checked) {
+        currentSheet().shared_footer = "";
+        document.getElementById("inputSharedFooter").value = "";
+        onPanelEdited();
+      } else {
+        document.getElementById("inputSharedFooter").focus();
+      }
+    });
+
+    document.getElementById("inputSharedFooter").addEventListener("input", (e) => {
+      if (!currentSheet()) return;
+      currentSheet().shared_footer = e.target.value;
       onPanelEdited();
     });
 

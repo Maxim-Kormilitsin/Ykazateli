@@ -401,6 +401,25 @@ def _template_icon_data_url(sheet_json: str) -> str:
             draw_bars(tx0, div_y + 6 + blk_h // 3, txt_w, max(8, (blk_h * 2) // 3 - 4), lines=1, kind="main")
             return
 
+        # Stacked 2 blocks + bottom/top arrow (e.g. split columns with 2 class groups)
+        if has_sec and (sec or {}).get("arrow", "none") == "none" and arrow != "none" and place not in ("left", "right", "both_sides", "between"):
+            arr_h = int(h * 0.28)
+            txt_h = max(16, h - arr_h - 4)
+            if place == "top":
+                paste_arrow(x0 + 4, y0 + 2, w - 8, arr_h, arrow, duplicate=dup)
+                ty0 = y0 + arr_h + 4
+            else:
+                ty0 = y0
+                paste_arrow(x0 + 4, y1 - arr_h - 1, w - 8, arr_h, arrow, duplicate=dup)
+            blk_h = (txt_h - 6) // 2
+            draw_bars(x0 + 4, ty0 + 1, w - 8, max(4, blk_h // 3), lines=1, kind="sub")
+            draw_bars(x0 + 2, ty0 + 2 + blk_h // 3, w - 4, max(6, (blk_h * 2) // 3 - 2), lines=1, kind="main")
+            div_y = ty0 + txt_h // 2
+            draw.line([(x0 + 6, div_y), (x1 - 6, div_y)], fill=(15, 23, 42, 255), width=1)
+            draw_bars(x0 + 4, div_y + 3, w - 8, max(4, blk_h // 3), lines=1, kind="sub")
+            draw_bars(x0 + 2, div_y + 4 + blk_h // 3, w - 4, max(6, (blk_h * 2) // 3 - 2), lines=1, kind="main")
+            return
+
         # Resolve auto placement similarly to renderer
         main_lines = [ln for ln in main_t.splitlines() if ln.strip()]
         if place == "auto":
@@ -495,18 +514,23 @@ def _template_icon_data_url(sheet_json: str) -> str:
             cy += sh + gap_v
 
     content_y0 = pad_y
+    content_y1 = H - pad_y
     shared_hdr = (data.get("shared_header") or "").strip()
+    shared_ftr = (data.get("shared_footer") or "").strip()
     if data.get("layout") == "split" and shared_hdr:
         draw_bars(pad_x + 12, pad_y, W - 2 * pad_x - 24, 10, lines=1, kind="sub")
         content_y0 = pad_y + 13
+    if data.get("layout") == "split" and shared_ftr:
+        draw_bars(pad_x + 12, H - pad_y - 10, W - 2 * pad_x - 24, 10, lines=1, kind="sub")
+        content_y1 = H - pad_y - 13
 
     if data.get("layout") == "split":
         cx = W // 2
-        draw.line([(cx, content_y0), (cx, H - pad_y)], fill=(15, 23, 42, 255), width=2)
-        draw_mini_panel((pad_x, content_y0, cx - 5, H - pad_y), data.get("left") or {})
-        draw_mini_panel((cx + 5, content_y0, W - pad_x, H - pad_y), data.get("right") or {})
+        draw.line([(cx, content_y0), (cx, content_y1)], fill=(15, 23, 42, 255), width=2)
+        draw_mini_panel((pad_x, content_y0, cx - 5, content_y1), data.get("left") or {})
+        draw_mini_panel((cx + 5, content_y0, W - pad_x, content_y1), data.get("right") or {})
     else:
-        draw_mini_panel((pad_x, content_y0, W - pad_x, H - pad_y), data.get("left") or {})
+        draw_mini_panel((pad_x, content_y0, W - pad_x, content_y1), data.get("left") or {})
 
     # Subtle outer frame
     draw.rectangle([0, 0, W - 1, H - 1], outline=(203, 213, 225, 255), width=1)
@@ -873,6 +897,53 @@ def get_templates() -> JSONResponse:
                     "duplicate_arrow": False,
                     "uppercase": True,
                     "secondary": None,
+                },
+            },
+        },
+        {
+            "id": "tpl-split-two-blocks",
+            "group": "Разделённые (50 / 50)",
+            "title": "Разделённый · по 2 блока + стрелки",
+            "description": "По 2 группы классов с разделителем и стрелки внизу",
+            "sheet": {
+                "name": "",
+                "format": "A3",
+                "layout": "split",
+                "style": "modern",
+                "shared_header": "",
+                "left": {
+                    "top_text": "7 КЛАСС",
+                    "main_text": "Г - 400\nГ - 406",
+                    "bottom_text": "",
+                    "arrow": "left",
+                    "arrow_placement": "auto",
+                    "duplicate_arrow": False,
+                    "uppercase": True,
+                    "secondary": {
+                        "top_text": "8-9 КЛАСС",
+                        "main_text": "Г - 404",
+                        "bottom_text": "",
+                        "arrow": "none",
+                        "arrow_placement": "auto",
+                        "duplicate_arrow": False,
+                    },
+                },
+                "right": {
+                    "top_text": "7 КЛАСС",
+                    "main_text": "Б - 502",
+                    "bottom_text": "",
+                    "arrow": "right",
+                    "arrow_placement": "auto",
+                    "duplicate_arrow": False,
+                    "uppercase": True,
+                    "secondary": {
+                        "top_text": "8-9 КЛАСС",
+                        "main_text": "А - 303\nА - 320",
+                        "bottom_text": "",
+                        "arrow": "none",
+                        "arrow_placement": "auto",
+                        "duplicate_arrow": False,
+                    },
                 },
             },
         },

@@ -1545,7 +1545,7 @@ def _render_asymmetric_split_aligned(
         panel_l.arrow in ("left", "right", "left_right")
         and panel_r.arrow in ("left", "right", "left_right")
     )
-    arr_h = int(ch * (0.29 if is_horiz else 0.34))
+    arr_h = int(ch * (0.27 if is_horiz else 0.32))
     arr_w = int(col_w * 0.94)
     gap_y = int(ch * 0.035)
     text_band_h = max(40, ch - arr_h - gap_y)
@@ -1658,10 +1658,20 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
             _draw_text_block(draw, hdr_m, W / 2, pad_y, sheet.style)
             content_y0 = pad_y + hdr_m.total_h + int(H * 0.03)
 
+    content_y1 = H - pad_y
+    shared_ftr = _normalize_text(sheet.shared_footer, sheet.left.uppercase or sheet.right.uppercase)
+    if shared_ftr:
+        ftr_max_h = int(H * 0.16)
+        ftr_m = _fit_text(draw, shared_ftr, font_path, W - 2 * pad_x, ftr_max_h, int(H * 0.13))
+        if ftr_m:
+            ftr_y = H - pad_y - ftr_m.total_h
+            _draw_text_block(draw, ftr_m, W / 2, ftr_y, sheet.style)
+            content_y1 = ftr_y - int(H * 0.03)
+
     cx = W // 2
     div_w = max(3, int(round(W * 0.0045)))
     div_y0 = content_y0
-    div_y1 = H - pad_y
+    div_y1 = content_y1
     draw.line([(cx, div_y0), (cx, div_y1)], fill=(0, 0, 0), width=div_w)
     r = div_w / 2
     draw.ellipse([cx - r, div_y0 - r, cx + r, div_y0 + r], fill=(0, 0, 0))
@@ -1670,30 +1680,29 @@ def render_sheet_image(sheet: SheetConfig, mode: str = "preview") -> Image.Image
     inner_pad = int(W * 0.024)
     lx0, lx1 = pad_x, cx - inner_pad
     rx0, rx1 = cx + inner_pad, W - pad_x
-    content_y1 = H - pad_y
 
     left_sec = _has_lower_secondary(sheet.left)
     right_sec = _has_lower_secondary(sheet.right)
     left_side_blk = _should_use_side_blocks(sheet.left)
     right_side_blk = _should_use_side_blocks(sheet.right)
 
-    # Asymmetric split with arrow="none" on the secondary block -> stack text groups & keep arrows aligned
-    can_asym_align = (
-        (left_sec != right_sec)
+    # Split sheet where one or both sides have a lower secondary group (arrow="none"):
+    # stack each column's groups cleanly with horizontal dividers and keep BOTH main arrows
+    # aligned on the same baseline and identical size.
+    can_stacked_split_align = (
+        (left_sec or right_sec)
         and not left_side_blk
         and not right_side_blk
         and sheet.left.arrow != "none"
         and sheet.right.arrow != "none"
         and _extract_directional_map(_panel_to_spec(sheet.left), sheet.left.uppercase) is None
         and _extract_directional_map(_panel_to_spec(sheet.right), sheet.right.uppercase) is None
-        and sheet.left.arrow_placement not in ("left", "right", "both_sides")
-        and sheet.right.arrow_placement not in ("left", "right", "both_sides")
-        and (
-            (right_sec and sheet.right.secondary is not None and sheet.right.secondary.arrow == "none")
-            or (left_sec and sheet.left.secondary is not None and sheet.left.secondary.arrow == "none")
-        )
+        and sheet.left.arrow_placement not in ("left", "right", "both_sides", "between")
+        and sheet.right.arrow_placement not in ("left", "right", "both_sides", "between")
+        and (not left_sec or (sheet.left.secondary is not None and sheet.left.secondary.arrow == "none"))
+        and (not right_sec or (sheet.right.secondary is not None and sheet.right.secondary.arrow == "none"))
     )
-    if can_asym_align:
+    if can_stacked_split_align:
         _render_asymmetric_split_aligned(
             canvas,
             draw,
