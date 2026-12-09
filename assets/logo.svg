@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="20" y1="12" x2="236" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#bg)"/>
+  <!-- Minimalist vertical signpost line -->
+  <rect x="58" y="64" width="20" height="128" rx="10" fill="#FFFFFF" fill-opacity="0.92"/>
+  <!-- Minimalist thick directional arrow (wayfinding sign) -->
+  <path d="M98 118 H178 M142 78 L184 118 L142 158" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Subtle horizontal bar underneath representing audience text -->
+  <rect x="96" y="172" width="76" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.48"/>
+</svg>

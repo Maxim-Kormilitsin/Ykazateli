@@ -26,18 +26,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build Указатели.exe (локальный, без консоли)
+      - name: Build Указатели.exe (PyQt6 настольное приложение)
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models main.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели" --icon "assets\logo.ico" --add-data "assets;assets" --hidden-import app.qt_app --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models --hidden-import app.templates --hidden-import app.logo --exclude-module PyQt6.QtWebEngineCore --exclude-module PyQt6.QtWebEngineWidgets --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtNetwork --exclude-module PyQt6.QtMultimedia --exclude-module PyQt6.QtMultimediaWidgets --exclude-module PyQt6.QtPdf --exclude-module PyQt6.QtPdfWidgets --exclude-module PyQt6.QtOpenGL --exclude-module PyQt6.QtOpenGLWidgets --exclude-module PyQt6.QtSql --exclude-module PyQt6.QtTest --exclude-module PyQt6.QtSvg --exclude-module PyQt6.QtSvgWidgets --exclude-module uvicorn --exclude-module fastapi --exclude-module starlette main_qt.py
 
-      - name: Build Указатели_Сеть.exe (сетевой, с выводом IP в консоль)
+      - name: Build Указатели_Веб.exe (локальный веб-интерфейс)
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name "Указатели_Сеть" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models --hidden-import main main_lan.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name "Указатели_Веб" --icon "assets\logo.ico" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models --hidden-import app.templates --exclude-module PyQt6 main.py
+
+      - name: Build Указатели_Сеть.exe (сетевой веб-интерфейс с IP в консоли)
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name "Указатели_Сеть" --icon "assets\logo.ico" --add-data "static;static" --collect-submodules uvicorn --hidden-import app.server --hidden-import app.arrows --hidden-import app.renderer --hidden-import app.docx_builder --hidden-import app.pdf_builder --hidden-import app.models --hidden-import app.templates --hidden-import main --exclude-module PyQt6 main_lan.py
 
       - name: Prepare release EXE copies
         shell: pwsh
         run: |
           Copy-Item "dist/Указатели.exe" "dist/Ykazateli.exe" -Force
+          Copy-Item "dist/Указатели_Веб.exe" "dist/Ykazateli_Web.exe" -Force
           Copy-Item "dist/Указатели_Сеть.exe" "dist/Ykazateli_Set.exe" -Force
 
       - name: Upload EXE artifacts
@@ -46,6 +51,7 @@ jobs:
           name: Ukazateli-windows-exe
           path: |
             dist/Указатели.exe
+            dist/Указатели_Веб.exe
             dist/Указатели_Сеть.exe
 
       - name: Attach EXEs to Release (on tag)
@@ -56,4 +62,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/Ykazateli.exe
+            dist/Ykazateli_Web.exe
             dist/Ykazateli_Set.exe
