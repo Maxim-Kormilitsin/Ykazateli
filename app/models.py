@@ -94,6 +94,8 @@ class SubSignBlock(BaseModel):
     duplicate_arrow: bool = False
     letter_spacing: float = 0.0
     line_spacing: float = 0.14
+    text_scale_x: float = 1.0
+    text_scale_y: float = 1.0
     dir_labels: Optional[DirectionalLabels] = None
 
 
@@ -107,6 +109,8 @@ class SignPanel(BaseModel):
     uppercase: bool = True
     letter_spacing: float = 0.0
     line_spacing: float = 0.14
+    text_scale_x: float = 1.0
+    text_scale_y: float = 1.0
     dir_labels: Optional[DirectionalLabels] = None
     secondary: Optional[SubSignBlock] = None
 

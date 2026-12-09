@@ -1484,10 +1484,23 @@ class MainWindow(QMainWindow):
         sb_lay.setSpacing(6)
 
         sb_hdr = QHBoxLayout()
-        sb_title = QLabel("Растяжка текста (интервалы)")
+        sb_hdr.setSpacing(8)
+        sb_title = QLabel("Растяжка текста (форма и интервалы)")
         sb_title.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #334155;")
         sb_hdr.addWidget(sb_title)
         sb_hdr.addStretch(1)
+        self.btn_stretch_full = QPushButton("На весь лист")
+        self.btn_stretch_full.setObjectName("BtnStretchFull")
+        self.btn_stretch_full.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_stretch_full.setToolTip("Расширить и вытянуть текст на весь лист (только для этого указателя)")
+        self.btn_stretch_full.setStyleSheet(
+            "QPushButton#BtnStretchFull { background: #eff6ff; border: 1px solid #93c5fd; color: #1d4ed8; "
+            "border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 700; } "
+            "QPushButton#BtnStretchFull:hover { background: #dbeafe; }"
+        )
+        self.btn_stretch_full.clicked.connect(self._on_stretch_full_sheet)
+        sb_hdr.addWidget(self.btn_stretch_full)
+
         self.btn_reset_spacing = QPushButton("Сбросить")
         self.btn_reset_spacing.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_spacing.setStyleSheet(
@@ -1502,16 +1515,16 @@ class MainWindow(QMainWindow):
         sb_grid.setHorizontalSpacing(8)
         sb_grid.setVerticalSpacing(5)
 
-        ls_lbl = QLabel("Межбукв. (ширина):")
+        ls_lbl = QLabel("Межбукв. (интервал):")
         ls_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
         self.slider_letter_spacing = QSlider(Qt.Orientation.Horizontal)
         self.slider_letter_spacing.setRange(0, 100)
         self.slider_letter_spacing.setSingleStep(5)
         self.slider_letter_spacing.setPageStep(10)
-        self.slider_letter_spacing.setToolTip("Растянуть буквы по ширине листа")
+        self.slider_letter_spacing.setToolTip("Расстояние между буквами")
         self.slider_letter_spacing.valueChanged.connect(self._on_letter_spacing_changed)
         self.lbl_letter_spacing = QLabel("0%")
-        self.lbl_letter_spacing.setMinimumWidth(36)
+        self.lbl_letter_spacing.setMinimumWidth(40)
         self.lbl_letter_spacing.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lbl_letter_spacing.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
         sb_grid.addWidget(ls_lbl, 0, 0)
@@ -1524,15 +1537,50 @@ class MainWindow(QMainWindow):
         self.slider_line_spacing.setRange(0, 100)
         self.slider_line_spacing.setSingleStep(5)
         self.slider_line_spacing.setPageStep(10)
-        self.slider_line_spacing.setToolTip("Растянуть строки и подписи по высоте листа")
+        self.slider_line_spacing.setToolTip("Расстояние между строками")
         self.slider_line_spacing.valueChanged.connect(self._on_line_spacing_changed)
         self.lbl_line_spacing = QLabel("0%")
-        self.lbl_line_spacing.setMinimumWidth(36)
+        self.lbl_line_spacing.setMinimumWidth(40)
         self.lbl_line_spacing.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lbl_line_spacing.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
         sb_grid.addWidget(lg_lbl, 1, 0)
         sb_grid.addWidget(self.slider_line_spacing, 1, 1)
         sb_grid.addWidget(self.lbl_line_spacing, 1, 2)
+
+        sx_lbl = QLabel("Ширина букв:")
+        sx_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+        self.slider_scale_x = QSlider(Qt.Orientation.Horizontal)
+        self.slider_scale_x.setRange(80, 220)
+        self.slider_scale_x.setValue(100)
+        self.slider_scale_x.setSingleStep(5)
+        self.slider_scale_x.setPageStep(10)
+        self.slider_scale_x.setToolTip("Растянуть сами буквы по ширине (100% — обычный шрифт)")
+        self.slider_scale_x.valueChanged.connect(self._on_scale_x_changed)
+        self.lbl_scale_x = QLabel("100%")
+        self.lbl_scale_x.setMinimumWidth(40)
+        self.lbl_scale_x.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_scale_x.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
+        sb_grid.addWidget(sx_lbl, 2, 0)
+        sb_grid.addWidget(self.slider_scale_x, 2, 1)
+        sb_grid.addWidget(self.lbl_scale_x, 2, 2)
+
+        sy_lbl = QLabel("Высота букв:")
+        sy_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+        self.slider_scale_y = QSlider(Qt.Orientation.Horizontal)
+        self.slider_scale_y.setRange(80, 240)
+        self.slider_scale_y.setValue(100)
+        self.slider_scale_y.setSingleStep(5)
+        self.slider_scale_y.setPageStep(10)
+        self.slider_scale_y.setToolTip("Растянуть сами буквы по высоте (100% — обычный шрифт)")
+        self.slider_scale_y.valueChanged.connect(self._on_scale_y_changed)
+        self.lbl_scale_y = QLabel("100%")
+        self.lbl_scale_y.setMinimumWidth(40)
+        self.lbl_scale_y.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_scale_y.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
+        sb_grid.addWidget(sy_lbl, 3, 0)
+        sb_grid.addWidget(self.slider_scale_y, 3, 1)
+        sb_grid.addWidget(self.lbl_scale_y, 3, 2)
+
         sb_grid.setColumnStretch(1, 1)
 
         sb_lay.addLayout(sb_grid)
@@ -2066,11 +2114,17 @@ class MainWindow(QMainWindow):
             ls_pct = max(0, min(100, int(round(getattr(p, "letter_spacing", 0.0) * 100))))
             lg_val = getattr(p, "line_spacing", 0.14)
             lg_pct = max(0, min(100, int(round(((lg_val - 0.14) / 0.66) * 100))))
+            sx_pct = max(80, min(220, int(round(getattr(p, "text_scale_x", 1.0) * 100))))
+            sy_pct = max(80, min(240, int(round(getattr(p, "text_scale_y", 1.0) * 100))))
             self.slider_letter_spacing.setValue(ls_pct)
             self.lbl_letter_spacing.setText(f"{ls_pct}%")
             self.slider_line_spacing.setValue(lg_pct)
             self.lbl_line_spacing.setText(f"{lg_pct}%")
-            self.btn_reset_spacing.setVisible(ls_pct > 0 or lg_pct > 0)
+            self.slider_scale_x.setValue(sx_pct)
+            self.lbl_scale_x.setText(f"{sx_pct}%")
+            self.slider_scale_y.setValue(sy_pct)
+            self.lbl_scale_y.setText(f"{sy_pct}%")
+            self.btn_reset_spacing.setVisible(ls_pct > 0 or lg_pct > 0 or sx_pct != 100 or sy_pct != 100)
 
             self._sync_field_pills(p)
 
@@ -2566,6 +2620,14 @@ class MainWindow(QMainWindow):
         )
         self.extra_body.setVisible(expanded)
 
+    def _has_custom_spacing(self) -> bool:
+        return (
+            self.slider_letter_spacing.value() > 0
+            or self.slider_line_spacing.value() > 0
+            or self.slider_scale_x.value() != 100
+            or self.slider_scale_y.value() != 100
+        )
+
     def _on_letter_spacing_changed(self, value: int) -> None:
         self.lbl_letter_spacing.setText(f"{value}%")
         if self._syncing_ui:
@@ -2576,7 +2638,7 @@ class MainWindow(QMainWindow):
         p.letter_spacing = round(value / 100.0, 2)
         if p.secondary is not None:
             p.secondary.letter_spacing = p.letter_spacing
-        self.btn_reset_spacing.setVisible(value > 0 or self.slider_line_spacing.value() > 0)
+        self.btn_reset_spacing.setVisible(self._has_custom_spacing())
         self._on_panel_edited()
 
     def _on_line_spacing_changed(self, value: int) -> None:
@@ -2589,8 +2651,59 @@ class MainWindow(QMainWindow):
         p.line_spacing = round(0.14 + (value / 100.0) * 0.66, 3)
         if p.secondary is not None:
             p.secondary.line_spacing = p.line_spacing
-        self.btn_reset_spacing.setVisible(self.slider_letter_spacing.value() > 0 or value > 0)
+        self.btn_reset_spacing.setVisible(self._has_custom_spacing())
         self._on_panel_edited()
+
+    def _on_scale_x_changed(self, value: int) -> None:
+        self.lbl_scale_x.setText(f"{value}%")
+        if self._syncing_ui:
+            return
+        p = self.active_panel()
+        if p is None:
+            return
+        p.text_scale_x = round(value / 100.0, 2)
+        if p.secondary is not None:
+            p.secondary.text_scale_x = p.text_scale_x
+        self.btn_reset_spacing.setVisible(self._has_custom_spacing())
+        self._on_panel_edited()
+
+    def _on_scale_y_changed(self, value: int) -> None:
+        self.lbl_scale_y.setText(f"{value}%")
+        if self._syncing_ui:
+            return
+        p = self.active_panel()
+        if p is None:
+            return
+        p.text_scale_y = round(value / 100.0, 2)
+        if p.secondary is not None:
+            p.secondary.text_scale_y = p.text_scale_y
+        self.btn_reset_spacing.setVisible(self._has_custom_spacing())
+        self._on_panel_edited()
+
+    def _on_stretch_full_sheet(self) -> None:
+        p = self.active_panel()
+        if p is None:
+            return
+        p.letter_spacing = 0.16
+        p.text_scale_x = 1.15
+        p.text_scale_y = 2.20
+        if p.secondary is not None:
+            p.secondary.letter_spacing = 0.16
+            p.secondary.text_scale_x = 1.15
+            p.secondary.text_scale_y = 2.20
+        self._syncing_ui = True
+        try:
+            self.slider_letter_spacing.setValue(16)
+            self.lbl_letter_spacing.setText("16%")
+            self.slider_scale_x.setValue(115)
+            self.lbl_scale_x.setText("115%")
+            self.slider_scale_y.setValue(220)
+            self.lbl_scale_y.setText("220%")
+            self.btn_reset_spacing.show()
+        finally:
+            self._syncing_ui = False
+        self._on_panel_edited()
+        self.show_toast("Текст расширен на весь лист (только для этого указателя)")
 
     def _on_reset_spacing(self) -> None:
         p = self.active_panel()
@@ -2598,15 +2711,23 @@ class MainWindow(QMainWindow):
             return
         p.letter_spacing = 0.0
         p.line_spacing = 0.14
+        p.text_scale_x = 1.0
+        p.text_scale_y = 1.0
         if p.secondary is not None:
             p.secondary.letter_spacing = 0.0
             p.secondary.line_spacing = 0.14
+            p.secondary.text_scale_x = 1.0
+            p.secondary.text_scale_y = 1.0
         self._syncing_ui = True
         try:
             self.slider_letter_spacing.setValue(0)
             self.lbl_letter_spacing.setText("0%")
             self.slider_line_spacing.setValue(0)
             self.lbl_line_spacing.setText("0%")
+            self.slider_scale_x.setValue(100)
+            self.lbl_scale_x.setText("100%")
+            self.slider_scale_y.setValue(100)
+            self.lbl_scale_y.setText("100%")
             self.btn_reset_spacing.hide()
         finally:
             self._syncing_ui = False
@@ -2629,7 +2750,16 @@ class MainWindow(QMainWindow):
             return
         if checked:
             if p.secondary is None:
-                p.secondary = SubSignBlock(top_text="", main_text="АУД. 2", bottom_text="", arrow="none")
+                p.secondary = SubSignBlock(
+                    top_text="",
+                    main_text="АУД. 2",
+                    bottom_text="",
+                    arrow="none",
+                    letter_spacing=getattr(p, "letter_spacing", 0.0),
+                    line_spacing=getattr(p, "line_spacing", 0.14),
+                    text_scale_x=getattr(p, "text_scale_x", 1.0),
+                    text_scale_y=getattr(p, "text_scale_y", 1.0),
+                )
         else:
             p.secondary = None
         self._render_inspector()

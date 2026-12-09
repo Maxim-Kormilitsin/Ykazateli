@@ -111,6 +111,8 @@
       uppercase: true,
       letter_spacing: 0.0,
       line_spacing: 0.14,
+      text_scale_x: 1.0,
+      text_scale_y: 1.0,
       dir_labels: null,
       secondary: null,
       ...overrides,
@@ -132,6 +134,8 @@
       uppercase: p.uppercase !== false,
       letter_spacing: typeof p.letter_spacing === "number" ? p.letter_spacing : 0.0,
       line_spacing: typeof p.line_spacing === "number" ? p.line_spacing : 0.14,
+      text_scale_x: typeof p.text_scale_x === "number" ? p.text_scale_x : 1.0,
+      text_scale_y: typeof p.text_scale_y === "number" ? p.text_scale_y : 1.0,
       dir_labels: normalizeDirLabels(p.dir_labels),
       secondary: p.secondary && typeof p.secondary === "object"
         ? {
@@ -143,6 +147,8 @@
             duplicate_arrow: Boolean(p.secondary.duplicate_arrow),
             letter_spacing: typeof p.secondary.letter_spacing === "number" ? p.secondary.letter_spacing : 0.0,
             line_spacing: typeof p.secondary.line_spacing === "number" ? p.secondary.line_spacing : 0.14,
+            text_scale_x: typeof p.secondary.text_scale_x === "number" ? p.secondary.text_scale_x : 1.0,
+            text_scale_y: typeof p.secondary.text_scale_y === "number" ? p.secondary.text_scale_y : 1.0,
             dir_labels: normalizeDirLabels(p.secondary.dir_labels),
           }
         : null,
@@ -620,11 +626,20 @@
     const lsPct = Math.max(0, Math.min(100, Math.round((p.letter_spacing || 0) * 100)));
     const lgVal = typeof p.line_spacing === "number" ? p.line_spacing : 0.14;
     const lgPct = Math.max(0, Math.min(100, Math.round(((lgVal - 0.14) / 0.66) * 100)));
+    const sxPct = Math.max(80, Math.min(220, Math.round((typeof p.text_scale_x === "number" ? p.text_scale_x : 1.0) * 100)));
+    const syPct = Math.max(80, Math.min(240, Math.round((typeof p.text_scale_y === "number" ? p.text_scale_y : 1.0) * 100)));
     document.getElementById("inputLetterSpacing").value = String(lsPct);
     document.getElementById("valLetterSpacing").textContent = `${lsPct}%`;
     document.getElementById("inputLineSpacing").value = String(lgPct);
     document.getElementById("valLineSpacing").textContent = `${lgPct}%`;
-    document.getElementById("btnResetSpacing").classList.toggle("hidden", lsPct === 0 && lgPct === 0);
+    document.getElementById("inputScaleX").value = String(sxPct);
+    document.getElementById("valScaleX").textContent = `${sxPct}%`;
+    document.getElementById("inputScaleY").value = String(syPct);
+    document.getElementById("valScaleY").textContent = `${syPct}%`;
+    document.getElementById("btnResetSpacing").classList.toggle(
+      "hidden",
+      lsPct === 0 && lgPct === 0 && sxPct === 100 && syPct === 100
+    );
 
     syncFieldCheckboxes(p);
 
@@ -1072,6 +1087,17 @@
       onPanelEdited();
     });
 
+    function syncResetSpacingBtn() {
+      const ls = Number(document.getElementById("inputLetterSpacing").value) || 0;
+      const lg = Number(document.getElementById("inputLineSpacing").value) || 0;
+      const sx = Number(document.getElementById("inputScaleX").value) || 100;
+      const sy = Number(document.getElementById("inputScaleY").value) || 100;
+      document.getElementById("btnResetSpacing").classList.toggle(
+        "hidden",
+        ls === 0 && lg === 0 && sx === 100 && sy === 100
+      );
+    }
+
     document.getElementById("inputLetterSpacing").addEventListener("input", (e) => {
       const p = activePanel();
       if (!p) return;
@@ -1079,10 +1105,7 @@
       p.letter_spacing = Math.round(pct) / 100;
       if (p.secondary) p.secondary.letter_spacing = p.letter_spacing;
       document.getElementById("valLetterSpacing").textContent = `${pct}%`;
-      document.getElementById("btnResetSpacing").classList.toggle(
-        "hidden",
-        pct === 0 && Number(document.getElementById("inputLineSpacing").value) === 0
-      );
+      syncResetSpacingBtn();
       onPanelEdited();
     });
 
@@ -1093,11 +1116,52 @@
       p.line_spacing = 0.14 + (pct / 100) * 0.66;
       if (p.secondary) p.secondary.line_spacing = p.line_spacing;
       document.getElementById("valLineSpacing").textContent = `${pct}%`;
-      document.getElementById("btnResetSpacing").classList.toggle(
-        "hidden",
-        pct === 0 && Number(document.getElementById("inputLetterSpacing").value) === 0
-      );
+      syncResetSpacingBtn();
       onPanelEdited();
+    });
+
+    document.getElementById("inputScaleX").addEventListener("input", (e) => {
+      const p = activePanel();
+      if (!p) return;
+      const pct = Number(e.target.value) || 100;
+      p.text_scale_x = Math.round(pct) / 100;
+      if (p.secondary) p.secondary.text_scale_x = p.text_scale_x;
+      document.getElementById("valScaleX").textContent = `${pct}%`;
+      syncResetSpacingBtn();
+      onPanelEdited();
+    });
+
+    document.getElementById("inputScaleY").addEventListener("input", (e) => {
+      const p = activePanel();
+      if (!p) return;
+      const pct = Number(e.target.value) || 100;
+      p.text_scale_y = Math.round(pct) / 100;
+      if (p.secondary) p.secondary.text_scale_y = p.text_scale_y;
+      document.getElementById("valScaleY").textContent = `${pct}%`;
+      syncResetSpacingBtn();
+      onPanelEdited();
+    });
+
+    document.getElementById("btnStretchFullSheet").addEventListener("click", () => {
+      const p = activePanel();
+      if (!p) return;
+      p.letter_spacing = 0.16;
+      p.text_scale_x = 1.15;
+      p.text_scale_y = 2.20;
+      if (p.secondary) {
+        p.secondary.letter_spacing = 0.16;
+        p.secondary.text_scale_x = 1.15;
+        p.secondary.text_scale_y = 2.20;
+      }
+      document.getElementById("inputLetterSpacing").value = "16";
+      document.getElementById("valLetterSpacing").textContent = "16%";
+      document.getElementById("inputScaleX").value = "115";
+      document.getElementById("valScaleX").textContent = "115%";
+      document.getElementById("inputScaleY").value = "220";
+      document.getElementById("valScaleY").textContent = "220%";
+      document.getElementById("btnResetSpacing").classList.remove("hidden");
+      onPanelEdited();
+      showToast("Текст расширен на весь лист (только для этого указателя)");
     });
 
     document.getElementById("btnResetSpacing").addEventListener("click", () => {
@@ -1105,14 +1169,22 @@
       if (!p) return;
       p.letter_spacing = 0.0;
       p.line_spacing = 0.14;
+      p.text_scale_x = 1.0;
+      p.text_scale_y = 1.0;
       if (p.secondary) {
         p.secondary.letter_spacing = 0.0;
         p.secondary.line_spacing = 0.14;
+        p.secondary.text_scale_x = 1.0;
+        p.secondary.text_scale_y = 1.0;
       }
       document.getElementById("inputLetterSpacing").value = "0";
       document.getElementById("valLetterSpacing").textContent = "0%";
       document.getElementById("inputLineSpacing").value = "0";
       document.getElementById("valLineSpacing").textContent = "0%";
+      document.getElementById("inputScaleX").value = "100";
+      document.getElementById("valScaleX").textContent = "100%";
+      document.getElementById("inputScaleY").value = "100";
+      document.getElementById("valScaleY").textContent = "100%";
       document.getElementById("btnResetSpacing").classList.add("hidden");
       onPanelEdited();
     });
@@ -1172,6 +1244,10 @@
           arrow: "none",
           arrow_placement: "auto",
           duplicate_arrow: false,
+          letter_spacing: p.letter_spacing || 0.0,
+          line_spacing: typeof p.line_spacing === "number" ? p.line_spacing : 0.14,
+          text_scale_x: typeof p.text_scale_x === "number" ? p.text_scale_x : 1.0,
+          text_scale_y: typeof p.text_scale_y === "number" ? p.text_scale_y : 1.0,
         };
       } else {
         p.secondary = null;

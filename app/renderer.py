@@ -108,6 +108,12 @@ class TextBlockMetrics:
     total_w: int
     total_h: int
     letter_spacing: float = 0.0
+    scale_x: float = 1.0
+    scale_y: float = 1.0
+    raw_total_w: int = 0
+    raw_total_h: int = 0
+    font_path: str = ""
+    line_gap_ratio: float = 0.14
 
 
 @dataclass
@@ -121,6 +127,8 @@ class BlockSpec:
     uppercase: bool
     letter_spacing: float = 0.0
     line_spacing: float = 0.14
+    text_scale_x: float = 1.0
+    text_scale_y: float = 1.0
     dir_labels: Optional[DirectionalLabels] = None
     legacy_secondary: Optional[SubSignBlock] = None
 
@@ -188,6 +196,8 @@ def _measure_multiline(
     font_size: int,
     line_gap_ratio: float = 0.14,
     letter_spacing: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
 ) -> TextBlockMetrics:
     font = _load_font(font_path, max(8, font_size))
     widths: list[int] = []
@@ -195,6 +205,9 @@ def _measure_multiline(
     ref_bbox = draw.textbbox((0, 0), "АБВГ890", font=font)
     ref_h = max(1, ref_bbox[3] - ref_bbox[1])
     ls = max(0.0, float(letter_spacing or 0.0))
+    lg_ratio = max(0.0, float(line_gap_ratio))
+    sx = max(0.5, min(3.0, float(scale_x if scale_x is not None else 1.0)))
+    sy = max(0.5, min(3.0, float(scale_y if scale_y is not None else 1.0)))
     tracking_px = font.size * ls if ls > 0.001 else 0.0
     for line in lines:
         if tracking_px > 0.0:
@@ -205,9 +218,11 @@ def _measure_multiline(
             bbox = draw.textbbox((0, 0), line if line else " ", font=font)
             widths.append(max(1, bbox[2] - bbox[0]))
             heights.append(max(1, bbox[3] - bbox[1]))
-    gap = int(round(ref_h * max(0.0, float(line_gap_ratio))))
-    total_w = max(widths) if widths else 0
-    total_h = sum(heights) + max(0, len(lines) - 1) * gap
+    gap = int(round(ref_h * lg_ratio))
+    raw_total_w = max(widths) if widths else 0
+    raw_total_h = sum(heights) + max(0, len(lines) - 1) * gap
+    total_w = max(1, int(round(raw_total_w * sx))) if raw_total_w else 0
+    total_h = max(1, int(round(raw_total_h * sy))) if raw_total_h else 0
     return TextBlockMetrics(
         lines=lines,
         font=font,
@@ -217,6 +232,12 @@ def _measure_multiline(
         total_w=total_w,
         total_h=total_h,
         letter_spacing=ls,
+        scale_x=sx,
+        scale_y=sy,
+        raw_total_w=raw_total_w,
+        raw_total_h=raw_total_h,
+        font_path=font_path,
+        line_gap_ratio=lg_ratio,
     )
 
 
@@ -231,6 +252,8 @@ def _fit_text(
     line_gap_ratio: float = 0.14,
     allow_2col: bool = False,
     letter_spacing: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
 ) -> Optional[TextBlockMetrics]:
     if not text or max_w <= 8 or max_h <= 8:
         return None
@@ -268,15 +291,22 @@ def _fit_text(
                 paired.append(raw_lines[i])
         candidates.append(paired)
 
+    sx = max(0.5, min(3.0, float(scale_x if scale_x is not None else 1.0)))
+    sy = max(0.5, min(3.0, float(scale_y if scale_y is not None else 1.0)))
+    eff_max_size = max(min_size, int(round(max_size / sy)))
+
     best_overall: Optional[TextBlockMetrics] = None
     best_font_size = -1
 
     for idx, lines in enumerate(candidates):
-        lo, hi = min_size, max(min_size, max_size)
+        lo, hi = min_size, max(min_size, eff_max_size)
         best_sz = min_size
         while lo <= hi:
             mid = (lo + hi) // 2
-            m = _measure_multiline(draw, lines, font_path, mid, line_gap_ratio, letter_spacing=letter_spacing)
+            m = _measure_multiline(
+                draw, lines, font_path, mid, line_gap_ratio,
+                letter_spacing=letter_spacing, scale_x=sx, scale_y=sy,
+            )
             if m.total_w <= max_w and m.total_h <= max_h:
                 best_sz = mid
                 lo = mid + 1
@@ -285,7 +315,8 @@ def _fit_text(
         if idx == 0 or best_sz >= best_font_size * 1.25:
             best_font_size = best_sz
             best_overall = _measure_multiline(
-                draw, lines, font_path, best_sz, line_gap_ratio, letter_spacing=letter_spacing
+                draw, lines, font_path, best_sz, line_gap_ratio,
+                letter_spacing=letter_spacing, scale_x=sx, scale_y=sy,
             )
 
     return best_overall
@@ -299,31 +330,104 @@ def _draw_text_block(
     style: VisualStyle,
     color: Tuple[int, int, int] = (0, 0, 0),
 ) -> None:
-    y = y_top
+    sx = float(getattr(metrics, "scale_x", 1.0) or 1.0)
+    sy = float(getattr(metrics, "scale_y", 1.0) or 1.0)
     ls = max(0.0, float(getattr(metrics, "letter_spacing", 0.0) or 0.0))
-    tracking_px = metrics.font.size * ls if ls > 0.001 else 0.0
-    for i, line in enumerate(metrics.lines):
+
+    if abs(sx - 1.0) < 0.005 and abs(sy - 1.0) < 0.005:
+        y = y_top
+        tracking_px = metrics.font.size * ls if ls > 0.001 else 0.0
+        for i, line in enumerate(metrics.lines):
+            if tracking_px > 0.0:
+                lw, _, min_y, char_pos = _measure_line_tracked(draw, line, metrics.font, tracking_px)
+                x_base = cx - lw / 2
+                y_draw = y - min_y
+                off = max(2, int(round(metrics.font.size * 0.045))) if style == "gradient" else 0
+                for ch, px in char_pos:
+                    if ch == " ":
+                        continue
+                    if off:
+                        draw.text((x_base + px + off, y_draw + off), ch, font=metrics.font, fill=(190, 190, 190))
+                    draw.text((x_base + px, y_draw), ch, font=metrics.font, fill=color)
+            else:
+                bbox = draw.textbbox((0, 0), line, font=metrics.font)
+                w = bbox[2] - bbox[0]
+                x = cx - w / 2 - bbox[0]
+                y_draw = y - bbox[1]
+                if style == "gradient":
+                    off = max(2, int(round(metrics.font.size * 0.045)))
+                    draw.text((x + off, y_draw + off), line, font=metrics.font, fill=(190, 190, 190))
+                draw.text((x, y_draw), line, font=metrics.font, fill=color)
+            y += metrics.line_heights[i] + metrics.line_gap
+        return
+
+    target_img = getattr(draw, "_image", None)
+    if target_img is None:
+        return
+
+    dst_w = max(1, int(metrics.total_w))
+    dst_h = max(1, int(metrics.total_h))
+    ss = 2 if (metrics.font.size <= 450 and max(dst_w, dst_h) <= 2400) else 1
+    font_path = getattr(metrics, "font_path", "") or getattr(metrics.font, "path", "")
+    hi_font = _load_font(font_path, max(8, int(round(metrics.font.size * ss)))) if ss > 1 else metrics.font
+
+    tmp_probe = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+    hi_m = (
+        _measure_multiline(
+            tmp_probe,
+            metrics.lines,
+            font_path,
+            hi_font.size,
+            line_gap_ratio=getattr(metrics, "line_gap_ratio", 0.14),
+            letter_spacing=ls,
+            scale_x=1.0,
+            scale_y=1.0,
+        )
+        if ss > 1
+        else metrics
+    )
+
+    hi_w = max(1, int(hi_m.raw_total_w or hi_m.total_w))
+    hi_h = max(1, int(hi_m.raw_total_h or hi_m.total_h))
+    pad = 4 * ss
+    off_hi = max(2, int(round(hi_font.size * 0.045))) if style == "gradient" else 0
+    tmp_w = hi_w + 2 * pad + off_hi
+    tmp_h = hi_h + 2 * pad + off_hi
+    tmp = Image.new("RGBA", (tmp_w, tmp_h), (0, 0, 0, 0))
+    tdraw = ImageDraw.Draw(tmp)
+
+    y_cur = float(pad)
+    tracking_px = hi_font.size * ls if ls > 0.001 else 0.0
+    for i, line in enumerate(hi_m.lines):
         if tracking_px > 0.0:
-            lw, _, min_y, char_pos = _measure_line_tracked(draw, line, metrics.font, tracking_px)
-            x_base = cx - lw / 2
-            y_draw = y - min_y
-            off = max(2, int(round(metrics.font.size * 0.045))) if style == "gradient" else 0
+            lw, _, min_y, char_pos = _measure_line_tracked(tdraw, line, hi_font, tracking_px)
+            x_base = pad + hi_w / 2.0 - lw / 2.0
+            y_draw = y_cur - min_y
             for ch, px in char_pos:
                 if ch == " ":
                     continue
-                if off:
-                    draw.text((x_base + px + off, y_draw + off), ch, font=metrics.font, fill=(190, 190, 190))
-                draw.text((x_base + px, y_draw), ch, font=metrics.font, fill=color)
+                if off_hi:
+                    tdraw.text((x_base + px + off_hi, y_draw + off_hi), ch, font=hi_font, fill=(190, 190, 190, 255))
+                tdraw.text((x_base + px, y_draw), ch, font=hi_font, fill=(color[0], color[1], color[2], 255))
         else:
-            bbox = draw.textbbox((0, 0), line, font=metrics.font)
+            bbox = tdraw.textbbox((0, 0), line, font=hi_font)
             w = bbox[2] - bbox[0]
-            x = cx - w / 2 - bbox[0]
-            y_draw = y - bbox[1]
-            if style == "gradient":
-                off = max(2, int(round(metrics.font.size * 0.045)))
-                draw.text((x + off, y_draw + off), line, font=metrics.font, fill=(190, 190, 190))
-            draw.text((x, y_draw), line, font=metrics.font, fill=color)
-        y += metrics.line_heights[i] + metrics.line_gap
+            x = pad + hi_w / 2.0 - w / 2.0 - bbox[0]
+            y_draw = y_cur - bbox[1]
+            if off_hi:
+                tdraw.text((x + off_hi, y_draw + off_hi), line, font=hi_font, fill=(190, 190, 190, 255))
+            tdraw.text((x, y_draw), line, font=hi_font, fill=(color[0], color[1], color[2], 255))
+        y_cur += hi_m.line_heights[i] + hi_m.line_gap
+
+    scale_res_x = dst_w / hi_w
+    scale_res_y = dst_h / hi_h
+    resized_w = max(1, int(round(tmp_w * scale_res_x)))
+    resized_h = max(1, int(round(tmp_h * scale_res_y)))
+    stretched = tmp.resize((resized_w, resized_h), Image.Resampling.LANCZOS)
+
+    paste_x = int(round(cx - dst_w / 2.0 - pad * scale_res_x))
+    paste_y = int(round(y_top - pad * scale_res_y))
+    target_img.paste(stretched, (paste_x, paste_y), stretched)
 
 
 def _cap_text_smaller_than_main(
@@ -337,12 +441,15 @@ def _cap_text_smaller_than_main(
     ratio_to_main: float = 0.78,
     line_gap_ratio: float = 0.14,
     letter_spacing: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
 ) -> Optional[TextBlockMetrics]:
     if not text:
         return None
     eff_max = cap_size
     if main_m is not None:
-        eff_max = min(cap_size, max(14, int(round(main_m.font.size * ratio_to_main))))
+        main_vis_sz = main_m.font.size * float(getattr(main_m, "scale_y", 1.0) or 1.0)
+        eff_max = min(cap_size, max(14, int(round(main_vis_sz * ratio_to_main))))
     return _fit_text(
         draw,
         text,
@@ -352,6 +459,8 @@ def _cap_text_smaller_than_main(
         eff_max,
         line_gap_ratio=line_gap_ratio,
         letter_spacing=letter_spacing,
+        scale_x=scale_x,
+        scale_y=scale_y,
     )
 
 
@@ -462,6 +571,8 @@ def _fit_branch_pair(
     allow_2col: bool = False,
     line_gap_ratio: float = 0.14,
     letter_spacing: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
 ) -> tuple[Optional[TextBlockMetrics], Optional[TextBlockMetrics], int, int]:
     """Fits a directional branch (optional small subtitle + large rooms) into (box_w, box_h)."""
     if not subtitle and not rooms:
@@ -470,12 +581,14 @@ def _fit_branch_pair(
         m_sub = _fit_text(
             draw, subtitle, font_path, box_w, box_h, int(box_h * 0.55),
             line_gap_ratio=line_gap_ratio, letter_spacing=letter_spacing,
+            scale_x=scale_x, scale_y=scale_y,
         )
         return m_sub, None, 0, m_sub.total_h if m_sub else 0
     if not subtitle:
         m_rm = _fit_text(
             draw, rooms, font_path, box_w, box_h, int(box_h * 0.62),
             line_gap_ratio=line_gap_ratio, allow_2col=allow_2col, letter_spacing=letter_spacing,
+            scale_x=scale_x, scale_y=scale_y,
         )
         return None, m_rm, 0, m_rm.total_h if m_rm else 0
 
@@ -485,13 +598,16 @@ def _fit_branch_pair(
     m_rm = _fit_text(
         draw, rooms, font_path, box_w, rm_budget, int(box_h * 0.52),
         line_gap_ratio=line_gap_ratio, allow_2col=allow_2col, letter_spacing=letter_spacing,
+        scale_x=scale_x, scale_y=scale_y,
     )
     sub_cap = int(box_h * 0.24)
     if m_rm:
-        sub_cap = min(sub_cap, max(14, int(round(m_rm.font.size * 0.72))))
+        rm_vis_sz = m_rm.font.size * float(getattr(m_rm, "scale_y", 1.0) or 1.0)
+        sub_cap = min(sub_cap, max(14, int(round(rm_vis_sz * 0.72))))
     m_sub = _fit_text(
         draw, subtitle, font_path, box_w, sub_budget, sub_cap,
         line_gap_ratio=line_gap_ratio, letter_spacing=letter_spacing,
+        scale_x=scale_x, scale_y=scale_y,
     )
     # Give leftover subtitle vertical budget back to rooms
     if m_sub and m_rm:
@@ -500,14 +616,17 @@ def _fit_branch_pair(
             m_rm2 = _fit_text(
                 draw, rooms, font_path, box_w, rem_h, int(box_h * 0.54),
                 line_gap_ratio=line_gap_ratio, allow_2col=allow_2col, letter_spacing=letter_spacing,
+                scale_x=scale_x, scale_y=scale_y,
             )
             if m_rm2 and m_rm2.font.size >= m_rm.font.size:
                 m_rm = m_rm2
-                sub_cap2 = min(sub_budget, max(14, int(round(m_rm.font.size * 0.72))))
-                if m_sub.font.size > sub_cap2:
+                rm_vis_sz2 = m_rm.font.size * float(getattr(m_rm, "scale_y", 1.0) or 1.0)
+                sub_cap2 = min(sub_budget, max(14, int(round(rm_vis_sz2 * 0.72))))
+                if m_sub.font.size * float(getattr(m_sub, "scale_y", 1.0) or 1.0) > sub_cap2:
                     m_sub = _fit_text(
                         draw, subtitle, font_path, box_w, sub_budget, sub_cap2,
                         line_gap_ratio=line_gap_ratio, letter_spacing=letter_spacing,
+                        scale_x=scale_x, scale_y=scale_y,
                     )
 
     tot_h = (m_sub.total_h if m_sub else 0) + (m_rm.total_h if m_rm else 0) + (gap if (m_sub and m_rm) else 0)
@@ -545,6 +664,8 @@ def _render_directional_block_impl(
     font_path = _get_font_path(style)
     ls = spec.letter_spacing
     lg = spec.line_spacing
+    sx = max(0.5, min(3.0, float(getattr(spec, "text_scale_x", 1.0) or 1.0)))
+    sy = max(0.5, min(3.0, float(getattr(spec, "text_scale_y", 1.0) or 1.0)))
 
     # Optional overall header/footer ONLY when using explicit dir_labels (not legacy secondary)
     bx0, by0, bx1, by1 = x0, y0, x1, y1
@@ -552,12 +673,12 @@ def _render_directional_block_impl(
         t_top = _normalize_text(spec.top_text, spec.uppercase)
         t_bot = _normalize_text(spec.bottom_text, spec.uppercase)
         if t_top:
-            top_m = _fit_text(draw, t_top, font_path, w, int(h * 0.14), int(h * 0.13), line_gap_ratio=lg, letter_spacing=ls)
+            top_m = _fit_text(draw, t_top, font_path, w, int(h * 0.14), int(h * 0.13), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if top_m:
                 _draw_text_block(draw, top_m, x0 + w / 2, by0, style)
                 by0 += top_m.total_h + int(h * 0.03)
         if t_bot:
-            bot_m = _fit_text(draw, t_bot, font_path, w, int(h * 0.14), int(h * 0.13), line_gap_ratio=lg, letter_spacing=ls)
+            bot_m = _fit_text(draw, t_bot, font_path, w, int(h * 0.14), int(h * 0.13), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if bot_m:
                 _draw_text_block(draw, bot_m, x0 + w / 2, by1 - bot_m.total_h, style)
                 by1 -= bot_m.total_h + int(h * 0.03)
@@ -573,7 +694,7 @@ def _render_directional_block_impl(
         up_col_w = int(bw * 0.54)
         up_max_h = int(bh * 0.43)
         u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
-            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         up_cx = bx0 + up_col_w / 2
         if u_tot_h > 0:
@@ -601,7 +722,7 @@ def _render_directional_block_impl(
         rt_w = max(30, bx1 - rt_x0)
         rt_box_h = int(bh * 0.66)
         r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
-            draw, font_path, rt_sub, rt_rm, rt_w, rt_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, rt_sub, rt_rm, rt_w, rt_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         if r_tot_h > 0:
             tip_y = arr_y0 + anchors.get("right", (arr_w, int(arr_h * 0.58)))[1]
@@ -617,7 +738,7 @@ def _render_directional_block_impl(
         up_x0 = bx1 - up_col_w
         up_max_h = int(bh * 0.43)
         u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
-            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         up_cx = up_x0 + up_col_w / 2
         if u_tot_h > 0:
@@ -645,7 +766,7 @@ def _render_directional_block_impl(
         lt_w = max(30, lt_x1 - bx0)
         lt_box_h = int(bh * 0.66)
         l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
-            draw, font_path, lt_sub, lt_rm, lt_w, lt_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, lt_sub, lt_rm, lt_w, lt_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         if l_tot_h > 0:
             tip_y = arr_y0 + anchors.get("left", (0, int(arr_h * 0.58)))[1]
@@ -661,7 +782,7 @@ def _render_directional_block_impl(
         up_col_w = int(bw * 0.64)
         up_max_h = int(bh * 0.36)
         u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
-            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, up_sub, up_rm, up_col_w, up_max_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         up_cx = bx0 + bw / 2
         if u_tot_h > 0:
@@ -688,7 +809,7 @@ def _render_directional_block_impl(
 
         side_box_h = int(bh * 0.60)
         l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
-            draw, font_path, lt_sub, lt_rm, side_w, side_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, lt_sub, lt_rm, side_w, side_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         if l_tot_h > 0:
             tip_y = arr_y0 + anchors.get("left", (0, int(arr_h * 0.60)))[1]
@@ -696,7 +817,7 @@ def _render_directional_block_impl(
             _draw_branch_pair(draw, bx0 + side_w / 2, ly, style, l_sub_m, l_rm_m, l_gap)
 
         r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
-            draw, font_path, rt_sub, rt_rm, side_w, side_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, rt_sub, rt_rm, side_w, side_box_h, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         if r_tot_h > 0:
             tip_y = arr_y0 + anchors.get("right", (arr_w, int(arr_h * 0.60)))[1]
@@ -712,25 +833,25 @@ def _render_directional_block_impl(
         col_w = (bw - col_gap) // 2
         text_h_max = int(bh * 0.58)
         l_sub_m, l_rm_m, l_gap, l_tot_h = _fit_branch_pair(
-            draw, font_path, lt_sub, lt_rm, col_w, text_h_max, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, lt_sub, lt_rm, col_w, text_h_max, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         r_sub_m, r_rm_m, r_gap, r_tot_h = _fit_branch_pair(
-            draw, font_path, rt_sub, rt_rm, col_w, text_h_max, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, rt_sub, rt_rm, col_w, text_h_max, allow_2col=False, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
 
         # Match subtitle font size across left and right for clean visual symmetry
         if l_sub_m and r_sub_m and l_sub_m.font.size != r_sub_m.font.size:
-            target_sub_sz = min(l_sub_m.font.size, r_sub_m.font.size)
-            if l_sub_m.font.size > target_sub_sz:
+            target_sub_vis = min(int(round(l_sub_m.font.size * sy)), int(round(r_sub_m.font.size * sy)))
+            if int(round(l_sub_m.font.size * sy)) > target_sub_vis:
                 l_sub_m = _fit_text(
-                    draw, lt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_sz,
-                    line_gap_ratio=lg, letter_spacing=ls,
+                    draw, lt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_vis,
+                    line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy,
                 )
                 l_tot_h = (l_sub_m.total_h if l_sub_m else 0) + (l_rm_m.total_h if l_rm_m else 0) + (l_gap if (l_sub_m and l_rm_m) else 0)
-            if r_sub_m.font.size > target_sub_sz:
+            if int(round(r_sub_m.font.size * sy)) > target_sub_vis:
                 r_sub_m = _fit_text(
-                    draw, rt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_sz,
-                    line_gap_ratio=lg, letter_spacing=ls,
+                    draw, rt_sub, font_path, col_w, int(text_h_max * 0.28), target_sub_vis,
+                    line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy,
                 )
                 r_tot_h = (r_sub_m.total_h if r_sub_m else 0) + (r_rm_m.total_h if r_rm_m else 0) + (r_gap if (r_sub_m and r_rm_m) else 0)
 
@@ -774,10 +895,10 @@ def _render_directional_block_impl(
         dn_sub, dn_rm = dir_map.get("down", ("", ""))
         part_h = int(bh * 0.31)
         u_sub_m, u_rm_m, u_gap, u_tot_h = _fit_branch_pair(
-            draw, font_path, up_sub, up_rm, bw, part_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, up_sub, up_rm, bw, part_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         d_sub_m, d_rm_m, d_gap, d_tot_h = _fit_branch_pair(
-            draw, font_path, dn_sub, dn_rm, bw, part_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls
+            draw, font_path, dn_sub, dn_rm, bw, part_h, allow_2col=True, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy
         )
         gap_y = int(bh * 0.03)
         arr_h = max(int(bh * 0.28), bh - u_tot_h - d_tot_h - 2 * gap_y)
@@ -919,12 +1040,15 @@ def _plan_vertical_block(
 
     ls = max(0.0, float(spec.letter_spacing or 0.0))
     lg = max(0.0, float(spec.line_spacing if spec.line_spacing is not None else 0.14))
+    sx = max(0.5, min(3.0, float(getattr(spec, "text_scale_x", 1.0) or 1.0)))
+    sy = max(0.5, min(3.0, float(getattr(spec, "text_scale_y", 1.0) or 1.0)))
 
     # Fit main first so room numbers always lead visual hierarchy
     main_m = (
         _fit_text(
             draw, t_main, font_path, w, max(16, main_budget), hero_max,
             line_gap_ratio=lg, allow_2col=True, letter_spacing=ls,
+            scale_x=sx, scale_y=sy,
         )
         if t_main
         else None
@@ -933,6 +1057,7 @@ def _plan_vertical_block(
         _cap_text_smaller_than_main(
             draw, t_top, font_path, w, top_budget, top_max, main_m, 0.76,
             line_gap_ratio=lg, letter_spacing=ls,
+            scale_x=sx, scale_y=sy,
         )
         if t_top
         else None
@@ -941,6 +1066,7 @@ def _plan_vertical_block(
         _cap_text_smaller_than_main(
             draw, t_bot, font_path, w, bot_budget, bot_max, main_m, 0.78,
             line_gap_ratio=lg, letter_spacing=ls,
+            scale_x=sx, scale_y=sy,
         )
         if t_bot
         else None
@@ -954,6 +1080,7 @@ def _plan_vertical_block(
             main_m2 = _fit_text(
                 draw, t_main, font_path, w, expanded_main_budget, hero_max,
                 line_gap_ratio=lg, allow_2col=True, letter_spacing=ls,
+                scale_x=sx, scale_y=sy,
             )
             if main_m2 and main_m2.font.size > main_m.font.size:
                 main_m = main_m2
@@ -1127,8 +1254,10 @@ def _render_sub_block(
     has_arrow = spec.arrow != "none"
     ls = max(0.0, float(spec.letter_spacing or 0.0))
     lg = max(0.0, float(spec.line_spacing if spec.line_spacing is not None else 0.14))
+    sx = max(0.5, min(3.0, float(getattr(spec, "text_scale_x", 1.0) or 1.0)))
+    sy = max(0.5, min(3.0, float(getattr(spec, "text_scale_y", 1.0) or 1.0)))
 
-    hero_max = int(h * (0.78 if (not has_arrow and not t_top and not t_bot) else 0.56))
+    hero_max = int(h * (0.86 if (not has_arrow and not t_top and not t_bot) else 0.56))
     top_max = int(h * 0.18) if t_main else int(h * 0.38)
     bot_max = int(h * 0.17) if (t_main or t_top) else int(h * 0.36)
     if forced_top_max is not None:
@@ -1146,18 +1275,18 @@ def _render_sub_block(
         # Estimate main_m first to keep header/footer strictly smaller than room numbers
         est_mid_h = int(h * (0.64 if (t_top and t_bot) else (0.78 if (t_top or t_bot) else 0.96)))
         est_main_m = (
-            _fit_text(draw, t_main, font_path, txt_col_w, est_mid_h, int(est_mid_h * 0.58), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, txt_col_w, est_mid_h, int(est_mid_h * 0.58), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
 
         top_m = (
-            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.16), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.16), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_top
             else None
         )
         bot_m = (
-            _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * 0.16), bot_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * 0.16), bot_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_bot
             else None
         )
@@ -1174,7 +1303,7 @@ def _render_sub_block(
             arr_x0 = x0 + txt_col_w + gap_x
 
         main_m = (
-            _fit_text(draw, t_main, font_path, txt_col_w, int(mid_h * 0.94), int(mid_h * 0.60), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, txt_col_w, int(mid_h * 0.94), int(mid_h * 0.60), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
@@ -1202,14 +1331,14 @@ def _render_sub_block(
 
         est_rem_h = int(h * (0.78 if t_top else 0.98))
         est_main_m = (
-            _fit_text(draw, t_main, font_path, center_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, center_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
 
         rem_y0 = y0
         top_m = (
-            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_top
             else None
         )
@@ -1219,12 +1348,12 @@ def _render_sub_block(
 
         rem_h = max(20, y1 - rem_y0)
         main_m = (
-            _fit_text(draw, t_main, font_path, center_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, center_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
         bot_m = (
-            _cap_text_smaller_than_main(draw, t_bot, font_path, center_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_bot, font_path, center_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_bot
             else None
         )
@@ -1253,14 +1382,14 @@ def _render_sub_block(
 
         est_rem_h = int(h * (0.78 if t_top else 0.98))
         est_main_m = (
-            _fit_text(draw, t_main, font_path, text_col_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, text_col_w, int(est_rem_h * (0.74 if t_bot else 0.94)), int(est_rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
 
         rem_y0 = y0
         top_m = (
-            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * 0.18), top_max, est_main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_top
             else None
         )
@@ -1277,12 +1406,12 @@ def _render_sub_block(
             arr_x0 = x0 + text_col_w + gap_x
 
         main_m = (
-            _fit_text(draw, t_main, font_path, text_col_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls)
+            _fit_text(draw, t_main, font_path, text_col_w, int(rem_h * (0.74 if t_bot else 0.94)), int(rem_h * 0.56), line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_main
             else None
         )
         bot_m = (
-            _cap_text_smaller_than_main(draw, t_bot, font_path, text_col_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(draw, t_bot, font_path, text_col_w, int(rem_h * 0.22), int(rem_h * 0.20), main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
             if t_bot
             else None
         )
@@ -1316,28 +1445,48 @@ def _render_sub_block(
     if not has_arrow:
         if n_texts == 0:
             return
-        main_frac = 0.68 if (t_top or t_bot) else 0.92
-        if t_top and t_bot:
-            main_frac = 0.56
-        main_m = (
-            _fit_text(draw, t_main, font_path, w, int(h * main_frac), hero_max, line_gap_ratio=lg, allow_2col=True, letter_spacing=ls)
-            if t_main
-            else None
-        )
-        top_cap = top_max if not t_main else int(h * 0.22)
-        bot_cap = bot_max if not (t_main or t_top) else int(h * 0.22)
-        if forced_top_max is not None:
-            top_cap = min(top_cap, forced_top_max)
-        top_m = (
-            _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * (0.24 if t_main else 0.72)), top_cap, main_m, 0.76, line_gap_ratio=lg, letter_spacing=ls)
-            if t_top
-            else None
-        )
-        bot_m = (
-            _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * (0.22 if (t_main or t_top) else 0.72)), bot_cap, main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls)
-            if t_bot
-            else None
-        )
+        if n_texts == 1:
+            solo_max = int(h * 1.20)
+            solo_budget = int(h * 0.92)
+            main_m = (
+                _fit_text(draw, t_main, font_path, w, solo_budget, solo_max, line_gap_ratio=lg, allow_2col=True, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_main
+                else None
+            )
+            top_cap = solo_max if forced_top_max is None else min(solo_max, forced_top_max)
+            top_m = (
+                _fit_text(draw, t_top, font_path, w, solo_budget, top_cap, line_gap_ratio=lg, allow_2col=True, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_top
+                else None
+            )
+            bot_m = (
+                _fit_text(draw, t_bot, font_path, w, solo_budget, solo_max, line_gap_ratio=lg, allow_2col=True, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_bot
+                else None
+            )
+        else:
+            main_frac = 0.68 if (t_top or t_bot) else 0.92
+            if t_top and t_bot:
+                main_frac = 0.56
+            main_m = (
+                _fit_text(draw, t_main, font_path, w, int(h * main_frac), hero_max, line_gap_ratio=lg, allow_2col=True, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_main
+                else None
+            )
+            top_cap = top_max if not t_main else int(h * 0.22)
+            bot_cap = bot_max if not (t_main or t_top) else int(h * 0.22)
+            if forced_top_max is not None:
+                top_cap = min(top_cap, forced_top_max)
+            top_m = (
+                _cap_text_smaller_than_main(draw, t_top, font_path, w, int(h * (0.24 if t_main else 0.72)), top_cap, main_m, 0.76, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_top
+                else None
+            )
+            bot_m = (
+                _cap_text_smaller_than_main(draw, t_bot, font_path, w, int(h * (0.22 if (t_main or t_top) else 0.72)), bot_cap, main_m, 0.78, line_gap_ratio=lg, letter_spacing=ls, scale_x=sx, scale_y=sy)
+                if t_bot
+                else None
+            )
 
         items = [m for m in (top_m, main_m, bot_m) if m is not None]
         tot_h = sum(m.total_h for m in items) + max(0, len(items) - 1) * gap_y
@@ -1370,6 +1519,8 @@ def _panel_to_spec(panel: SignPanel) -> BlockSpec:
         uppercase=panel.uppercase,
         letter_spacing=getattr(panel, "letter_spacing", 0.0),
         line_spacing=getattr(panel, "line_spacing", 0.14),
+        text_scale_x=getattr(panel, "text_scale_x", 1.0),
+        text_scale_y=getattr(panel, "text_scale_y", 1.0),
         dir_labels=panel.dir_labels,
         legacy_secondary=panel.secondary,
     )
@@ -1386,6 +1537,8 @@ def _sec_to_spec(sec: SubSignBlock, uppercase: bool) -> BlockSpec:
         uppercase=uppercase,
         letter_spacing=getattr(sec, "letter_spacing", 0.0),
         line_spacing=getattr(sec, "line_spacing", 0.14),
+        text_scale_x=getattr(sec, "text_scale_x", 1.0),
+        text_scale_y=getattr(sec, "text_scale_y", 1.0),
         dir_labels=sec.dir_labels,
         legacy_secondary=None,
     )
@@ -1479,6 +1632,8 @@ def _plan_stacked_text_groups(
 
         ls = max(0.0, float(s.letter_spacing or 0.0))
         lg = max(0.0, float(s.line_spacing if s.line_spacing is not None else 0.14))
+        sx = max(0.5, min(3.0, float(getattr(s, "text_scale_x", 1.0) or 1.0)))
+        sy = max(0.5, min(3.0, float(getattr(s, "text_scale_y", 1.0) or 1.0)))
 
         gap = max(4, int(bh * (0.045 + max(0.0, lg - 0.14) * 0.06)))
         has_sub = bool(tt or tb)
@@ -1489,7 +1644,19 @@ def _plan_stacked_text_groups(
         sub_share = (0.25 if tt else 0.0) + (0.24 if tb else 0.0)
         main_budget = max(18, int(bh * (1.0 - sub_share)) - gap * ((1 if tt else 0) + (1 if tb else 0)))
         main_m = (
-            _fit_text(draw, tm, font_path, max_w, main_budget, hero_cap, line_gap_ratio=lg, allow_2col=allow_2col, letter_spacing=ls)
+            _fit_text(
+                draw,
+                tm,
+                font_path,
+                max_w,
+                main_budget,
+                hero_cap,
+                line_gap_ratio=lg,
+                allow_2col=allow_2col,
+                letter_spacing=ls,
+                scale_x=sx,
+                scale_y=sy,
+            )
             if tm
             else None
         )
@@ -1501,12 +1668,38 @@ def _plan_stacked_text_groups(
             bot_cap = min(bot_cap, sub_cap_override)
 
         top_m = (
-            _cap_text_smaller_than_main(draw, tt, font_path, max_w, int(bh * 0.26), top_cap, main_m, 0.72, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(
+                draw,
+                tt,
+                font_path,
+                max_w,
+                int(bh * 0.26),
+                top_cap,
+                main_m,
+                0.72,
+                line_gap_ratio=lg,
+                letter_spacing=ls,
+                scale_x=sx,
+                scale_y=sy,
+            )
             if tt
             else None
         )
         bot_m = (
-            _cap_text_smaller_than_main(draw, tb, font_path, max_w, int(bh * 0.25), bot_cap, main_m, 0.72, line_gap_ratio=lg, letter_spacing=ls)
+            _cap_text_smaller_than_main(
+                draw,
+                tb,
+                font_path,
+                max_w,
+                int(bh * 0.25),
+                bot_cap,
+                main_m,
+                0.72,
+                line_gap_ratio=lg,
+                letter_spacing=ls,
+                scale_x=sx,
+                scale_y=sy,
+            )
             if tb
             else None
         )
@@ -1520,6 +1713,7 @@ def _plan_stacked_text_groups(
                 main_m2 = _fit_text(
                     draw, tm, font_path, max_w, rem_h, hero_cap,
                     line_gap_ratio=lg, allow_2col=allow_2col, letter_spacing=ls,
+                    scale_x=sx, scale_y=sy,
                 )
                 if main_m2 and main_m2.font.size > main_m.font.size:
                     main_m = main_m2
@@ -1532,8 +1726,8 @@ def _plan_stacked_text_groups(
 
     # Harmonize subtitle & main font sizes across blocks for visual balance
     if n >= 2:
-        top_sizes = [it[0].font.size for it in fitted if it[0] is not None]
-        main_sizes = [it[1].font.size for it in fitted if it[1] is not None]
+        top_sizes = [int(round(it[0].font.size * getattr(it[0], "scale_y", 1.0))) for it in fitted if it[0] is not None]
+        main_sizes = [int(round(it[1].font.size * getattr(it[1], "scale_y", 1.0))) for it in fitted if it[1] is not None]
         target_sub = min(top_sizes) if top_sizes else forced_sub_cap
         if forced_sub_cap is not None and target_sub is not None:
             target_sub = min(target_sub, forced_sub_cap)
@@ -1662,10 +1856,12 @@ def _render_synchronized_pair(
 
     # Synchronize top_text cap if both have top_text
     if plan_l and plan_r and plan_l.top_m and plan_r.top_m:
-        min_top_sz = min(plan_l.top_m.font.size, plan_r.top_m.font.size)
-        if plan_l.top_m.font.size != min_top_sz:
+        l_vis = int(round(plan_l.top_m.font.size * getattr(plan_l.top_m, "scale_y", 1.0)))
+        r_vis = int(round(plan_r.top_m.font.size * getattr(plan_r.top_m, "scale_y", 1.0)))
+        min_top_sz = min(l_vis, r_vis)
+        if l_vis != min_top_sz:
             plan_l = _plan_vertical_block(draw, box_l, spec_l, style, forced_top_max=min_top_sz)
-        if plan_r.top_m.font.size != min_top_sz:
+        if r_vis != min_top_sz:
             plan_r = _plan_vertical_block(draw, box_r, spec_r, style, forced_top_max=min_top_sz)
 
     if (
@@ -1767,7 +1963,7 @@ def _render_asymmetric_split_aligned(
 
     # Match subtitle font sizes across Left and Right halves
     sub_sizes = [
-        it[0].font.size
+        int(round(it[0].font.size * getattr(it[0], "scale_y", 1.0)))
         for pl in (plan_l, plan_r)
         for it in pl.items
         if it[0] is not None

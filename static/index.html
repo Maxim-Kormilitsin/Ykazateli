@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Конструктор указателей МЭИ</title>
-  <link rel="stylesheet" href="/static/styles.css?v=1.4.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.4.3" />
 </head>
 <body>
   <header class="topbar">
@@ -197,11 +197,14 @@
 
           <div class="spacing-box" id="spacingBox">
             <div class="spacing-head">
-              <span>Растяжка текста (интервалы)</span>
-              <button type="button" class="btn-link-clear hidden" id="btnResetSpacing">Сбросить</button>
+              <span>Растяжка текста (форма и интервалы)</span>
+              <div class="spacing-actions">
+                <button type="button" class="btn-pill-action" id="btnStretchFullSheet" title="Расширить и вытянуть текст на весь лист (только для этого указателя)">На весь лист</button>
+                <button type="button" class="btn-link-clear hidden" id="btnResetSpacing">Сбросить</button>
+              </div>
             </div>
             <div class="spacing-row">
-              <label for="inputLetterSpacing">Межбукв. (ширина):</label>
+              <label for="inputLetterSpacing">Межбукв. (интервал):</label>
               <input type="range" id="inputLetterSpacing" min="0" max="100" step="1" value="0" />
               <span class="spacing-val" id="valLetterSpacing">0%</span>
             </div>
@@ -209,6 +212,16 @@
               <label for="inputLineSpacing">Межстроч. (высота):</label>
               <input type="range" id="inputLineSpacing" min="0" max="100" step="1" value="0" />
               <span class="spacing-val" id="valLineSpacing">0%</span>
+            </div>
+            <div class="spacing-row">
+              <label for="inputScaleX">Ширина букв:</label>
+              <input type="range" id="inputScaleX" min="80" max="220" step="5" value="100" />
+              <span class="spacing-val" id="valScaleX">100%</span>
+            </div>
+            <div class="spacing-row">
+              <label for="inputScaleY">Высота букв:</label>
+              <input type="range" id="inputScaleY" min="80" max="240" step="5" value="100" />
+              <span class="spacing-val" id="valScaleY">100%</span>
             </div>
           </div>
         </div>
@@ -350,6 +363,6 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/static/app.js?v=1.4.2"></script>
+  <script src="/static/app.js?v=1.4.3"></script>
 </body>
 </html>
