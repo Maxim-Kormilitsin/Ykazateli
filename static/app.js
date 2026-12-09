@@ -109,6 +109,8 @@
       arrow_placement: "auto",
       duplicate_arrow: false,
       uppercase: true,
+      letter_spacing: 0.0,
+      line_spacing: 0.14,
       dir_labels: null,
       secondary: null,
       ...overrides,
@@ -128,6 +130,8 @@
       arrow_placement: p.arrow_placement || "auto",
       duplicate_arrow: Boolean(p.duplicate_arrow),
       uppercase: p.uppercase !== false,
+      letter_spacing: typeof p.letter_spacing === "number" ? p.letter_spacing : 0.0,
+      line_spacing: typeof p.line_spacing === "number" ? p.line_spacing : 0.14,
       dir_labels: normalizeDirLabels(p.dir_labels),
       secondary: p.secondary && typeof p.secondary === "object"
         ? {
@@ -137,6 +141,8 @@
             arrow: p.secondary.arrow || "none",
             arrow_placement: p.secondary.arrow_placement || "auto",
             duplicate_arrow: Boolean(p.secondary.duplicate_arrow),
+            letter_spacing: typeof p.secondary.letter_spacing === "number" ? p.secondary.letter_spacing : 0.0,
+            line_spacing: typeof p.secondary.line_spacing === "number" ? p.secondary.line_spacing : 0.14,
             dir_labels: normalizeDirLabels(p.secondary.dir_labels),
           }
         : null,
@@ -611,6 +617,15 @@
     document.getElementById("checkUppercase").checked = p.uppercase !== false;
     document.getElementById("checkDuplicateArrow").checked = Boolean(p.duplicate_arrow);
 
+    const lsPct = Math.max(0, Math.min(100, Math.round((p.letter_spacing || 0) * 100)));
+    const lgVal = typeof p.line_spacing === "number" ? p.line_spacing : 0.14;
+    const lgPct = Math.max(0, Math.min(100, Math.round(((lgVal - 0.14) / 0.66) * 100)));
+    document.getElementById("inputLetterSpacing").value = String(lsPct);
+    document.getElementById("valLetterSpacing").textContent = `${lsPct}%`;
+    document.getElementById("inputLineSpacing").value = String(lgPct);
+    document.getElementById("valLineSpacing").textContent = `${lgPct}%`;
+    document.getElementById("btnResetSpacing").classList.toggle("hidden", lsPct === 0 && lgPct === 0);
+
     syncFieldCheckboxes(p);
 
     const place = p.arrow_placement || "auto";
@@ -1054,6 +1069,51 @@
       p.bottom_text = e.target.value;
       document.getElementById("checkOnlyRoomArrow").checked =
         !(p.top_text || "").trim() && !(p.bottom_text || "").trim();
+      onPanelEdited();
+    });
+
+    document.getElementById("inputLetterSpacing").addEventListener("input", (e) => {
+      const p = activePanel();
+      if (!p) return;
+      const pct = Number(e.target.value) || 0;
+      p.letter_spacing = Math.round(pct) / 100;
+      if (p.secondary) p.secondary.letter_spacing = p.letter_spacing;
+      document.getElementById("valLetterSpacing").textContent = `${pct}%`;
+      document.getElementById("btnResetSpacing").classList.toggle(
+        "hidden",
+        pct === 0 && Number(document.getElementById("inputLineSpacing").value) === 0
+      );
+      onPanelEdited();
+    });
+
+    document.getElementById("inputLineSpacing").addEventListener("input", (e) => {
+      const p = activePanel();
+      if (!p) return;
+      const pct = Number(e.target.value) || 0;
+      p.line_spacing = 0.14 + (pct / 100) * 0.66;
+      if (p.secondary) p.secondary.line_spacing = p.line_spacing;
+      document.getElementById("valLineSpacing").textContent = `${pct}%`;
+      document.getElementById("btnResetSpacing").classList.toggle(
+        "hidden",
+        pct === 0 && Number(document.getElementById("inputLetterSpacing").value) === 0
+      );
+      onPanelEdited();
+    });
+
+    document.getElementById("btnResetSpacing").addEventListener("click", () => {
+      const p = activePanel();
+      if (!p) return;
+      p.letter_spacing = 0.0;
+      p.line_spacing = 0.14;
+      if (p.secondary) {
+        p.secondary.letter_spacing = 0.0;
+        p.secondary.line_spacing = 0.14;
+      }
+      document.getElementById("inputLetterSpacing").value = "0";
+      document.getElementById("valLetterSpacing").textContent = "0%";
+      document.getElementById("inputLineSpacing").value = "0";
+      document.getElementById("valLineSpacing").textContent = "0%";
+      document.getElementById("btnResetSpacing").classList.add("hidden");
       onPanelEdited();
     });
 

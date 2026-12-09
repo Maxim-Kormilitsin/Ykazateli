@@ -92,6 +92,8 @@ class SubSignBlock(BaseModel):
     arrow: ArrowType = "none"
     arrow_placement: ArrowPlacement = "auto"
     duplicate_arrow: bool = False
+    letter_spacing: float = 0.0
+    line_spacing: float = 0.14
     dir_labels: Optional[DirectionalLabels] = None
 
 
@@ -103,6 +105,8 @@ class SignPanel(BaseModel):
     arrow_placement: ArrowPlacement = "auto"
     duplicate_arrow: bool = False
     uppercase: bool = True
+    letter_spacing: float = 0.0
+    line_spacing: float = 0.14
     dir_labels: Optional[DirectionalLabels] = None
     secondary: Optional[SubSignBlock] = None
 

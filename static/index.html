@@ -194,6 +194,23 @@
             <div class="dir-labels-hint">Укажите, куда ведёт каждое направление (подпись сверху, аудитории ниже):</div>
             <div class="dir-labels-grid" id="dirLabelsGrid"></div>
           </div>
+
+          <div class="spacing-box" id="spacingBox">
+            <div class="spacing-head">
+              <span>Растяжка текста (интервалы)</span>
+              <button type="button" class="btn-link-clear hidden" id="btnResetSpacing">Сбросить</button>
+            </div>
+            <div class="spacing-row">
+              <label for="inputLetterSpacing">Межбукв. (ширина):</label>
+              <input type="range" id="inputLetterSpacing" min="0" max="100" step="1" value="0" />
+              <span class="spacing-val" id="valLetterSpacing">0%</span>
+            </div>
+            <div class="spacing-row">
+              <label for="inputLineSpacing">Межстроч. (высота):</label>
+              <input type="range" id="inputLineSpacing" min="0" max="100" step="1" value="0" />
+              <span class="spacing-val" id="valLineSpacing">0%</span>
+            </div>
+          </div>
         </div>
 
         <!-- Step 2: Arrow & Duplicate -->

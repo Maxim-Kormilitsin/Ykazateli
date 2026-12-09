@@ -24,6 +24,7 @@ from PyQt6.QtGui import (
     QFont,
     QIcon,
     QPainter,
+    QPalette,
     QPen,
     QPixmap,
 )
@@ -46,6 +47,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -293,6 +295,80 @@ QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
     border: 1.5px solid #2563eb;
 }
 
+QComboBox#StyleCombo {
+    border: none;
+    background-color: #ffffff;
+    color: #0f172a;
+    padding: 4px 22px 4px 8px;
+    font-weight: 600;
+    font-size: 12px;
+    min-width: 132px;
+}
+
+QComboBox#StyleCombo::drop-down {
+    border: none;
+    width: 18px;
+}
+
+QComboBox QAbstractItemView,
+QComboBox QListView {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 3px;
+    outline: none;
+    selection-background-color: #eff6ff;
+    selection-color: #1d4ed8;
+}
+
+QComboBox QAbstractItemView::item,
+QComboBox QListView::item {
+    background-color: #ffffff;
+    color: #0f172a;
+    padding: 6px 10px;
+    min-height: 22px;
+    border-radius: 4px;
+}
+
+QComboBox QAbstractItemView::item:hover,
+QComboBox QAbstractItemView::item:selected,
+QComboBox QListView::item:hover,
+QComboBox QListView::item:selected {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+}
+
+QFrame#SpacingBox {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QSlider::groove:horizontal {
+    height: 5px;
+    background: #cbd5e1;
+    border-radius: 2px;
+}
+
+QSlider::sub-page:horizontal {
+    background: #2563eb;
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: #ffffff;
+    border: 2px solid #2563eb;
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 8px;
+}
+
+QSlider::handle:horizontal:hover {
+    background: #eff6ff;
+}
+
 QPushButton[checkpill="true"] {
     border-radius: 13px;
     padding: 4px 8px;
@@ -440,6 +516,44 @@ QScrollArea#ArrowPickerScroll > QWidget > QWidget {
     background-color: #f8fafc;
 }
 """
+
+
+def build_light_palette() -> QPalette:
+    pal = QPalette()
+    bg = QColor("#eef2f6")
+    white = QColor("#ffffff")
+    alt = QColor("#f8fafc")
+    text = QColor("#0f172a")
+    muted = QColor("#64748b")
+    hi = QColor("#2563eb")
+    hi_text = QColor("#ffffff")
+
+    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        pal.setColor(group, QPalette.ColorRole.Window, bg)
+        pal.setColor(group, QPalette.ColorRole.WindowText, text)
+        pal.setColor(group, QPalette.ColorRole.Base, white)
+        pal.setColor(group, QPalette.ColorRole.AlternateBase, alt)
+        pal.setColor(group, QPalette.ColorRole.ToolTipBase, white)
+        pal.setColor(group, QPalette.ColorRole.ToolTipText, text)
+        pal.setColor(group, QPalette.ColorRole.Text, text)
+        pal.setColor(group, QPalette.ColorRole.Button, white)
+        pal.setColor(group, QPalette.ColorRole.ButtonText, text)
+        pal.setColor(group, QPalette.ColorRole.Highlight, hi)
+        pal.setColor(group, QPalette.ColorRole.HighlightedText, hi_text)
+
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Window, bg)
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, muted)
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, alt)
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, muted)
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, alt)
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, muted)
+    return pal
+
+
+def apply_light_theme(app: QApplication) -> None:
+    app.setStyle("Fusion")
+    app.setPalette(build_light_palette())
+    app.setStyleSheet(APP_QSS)
 
 
 def _uid() -> str:
@@ -1077,9 +1191,15 @@ class MainWindow(QMainWindow):
         sp_lbl.setStyleSheet("font-size: 12px; font-weight: 600; color: #64748b;")
         sp_lay.addWidget(sp_lbl)
         self.combo_style = QComboBox()
-        self.combo_style.setStyleSheet("border: none; padding: 3px 6px; font-weight: 600; font-size: 12px;")
+        self.combo_style.setObjectName("StyleCombo")
+        self.combo_style.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.combo_style.setMinimumWidth(144)
         for val, text in STYLE_OPTIONS:
             self.combo_style.addItem(text, val)
+        self.combo_style.view().setMinimumWidth(168)
+        self.combo_style.view().setPalette(build_light_palette())
+        if self.combo_style.view().parentWidget() is not None:
+            self.combo_style.view().parentWidget().setPalette(build_light_palette())
         self.combo_style.currentIndexChanged.connect(self._on_style_changed)
         sp_lay.addWidget(self.combo_style)
         tb.addWidget(sty_pill)
@@ -1356,6 +1476,68 @@ class MainWindow(QMainWindow):
         self.dir_inputs: dict[str, QPlainTextEdit] = {}
         s1_lay.addWidget(self.dir_box)
 
+        # Text stretching / spacing box
+        self.spacing_box = QFrame()
+        self.spacing_box.setObjectName("SpacingBox")
+        sb_lay = QVBoxLayout(self.spacing_box)
+        sb_lay.setContentsMargins(10, 8, 10, 8)
+        sb_lay.setSpacing(6)
+
+        sb_hdr = QHBoxLayout()
+        sb_title = QLabel("Растяжка текста (интервалы)")
+        sb_title.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #334155;")
+        sb_hdr.addWidget(sb_title)
+        sb_hdr.addStretch(1)
+        self.btn_reset_spacing = QPushButton("Сбросить")
+        self.btn_reset_spacing.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_spacing.setStyleSheet(
+            "border: none; background: transparent; color: #2563eb; text-decoration: underline; font-size: 11px; padding: 0;"
+        )
+        self.btn_reset_spacing.clicked.connect(self._on_reset_spacing)
+        self.btn_reset_spacing.hide()
+        sb_hdr.addWidget(self.btn_reset_spacing)
+        sb_lay.addLayout(sb_hdr)
+
+        sb_grid = QGridLayout()
+        sb_grid.setHorizontalSpacing(8)
+        sb_grid.setVerticalSpacing(5)
+
+        ls_lbl = QLabel("Межбукв. (ширина):")
+        ls_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+        self.slider_letter_spacing = QSlider(Qt.Orientation.Horizontal)
+        self.slider_letter_spacing.setRange(0, 100)
+        self.slider_letter_spacing.setSingleStep(5)
+        self.slider_letter_spacing.setPageStep(10)
+        self.slider_letter_spacing.setToolTip("Растянуть буквы по ширине листа")
+        self.slider_letter_spacing.valueChanged.connect(self._on_letter_spacing_changed)
+        self.lbl_letter_spacing = QLabel("0%")
+        self.lbl_letter_spacing.setMinimumWidth(36)
+        self.lbl_letter_spacing.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_letter_spacing.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
+        sb_grid.addWidget(ls_lbl, 0, 0)
+        sb_grid.addWidget(self.slider_letter_spacing, 0, 1)
+        sb_grid.addWidget(self.lbl_letter_spacing, 0, 2)
+
+        lg_lbl = QLabel("Межстроч. (высота):")
+        lg_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+        self.slider_line_spacing = QSlider(Qt.Orientation.Horizontal)
+        self.slider_line_spacing.setRange(0, 100)
+        self.slider_line_spacing.setSingleStep(5)
+        self.slider_line_spacing.setPageStep(10)
+        self.slider_line_spacing.setToolTip("Растянуть строки и подписи по высоте листа")
+        self.slider_line_spacing.valueChanged.connect(self._on_line_spacing_changed)
+        self.lbl_line_spacing = QLabel("0%")
+        self.lbl_line_spacing.setMinimumWidth(36)
+        self.lbl_line_spacing.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_line_spacing.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #0f172a;")
+        sb_grid.addWidget(lg_lbl, 1, 0)
+        sb_grid.addWidget(self.slider_line_spacing, 1, 1)
+        sb_grid.addWidget(self.lbl_line_spacing, 1, 2)
+        sb_grid.setColumnStretch(1, 1)
+
+        sb_lay.addLayout(sb_grid)
+        s1_lay.addWidget(self.spacing_box)
+
         ib_lay.addWidget(step1)
 
         # Step 2: Arrow Picker
@@ -1499,10 +1681,12 @@ class MainWindow(QMainWindow):
         sf_row = QHBoxLayout()
         sf_row.setSpacing(6)
         self.combo_sec_arrow = QComboBox()
+        self.combo_sec_arrow.view().setPalette(build_light_palette())
         self.combo_sec_arrow.currentIndexChanged.connect(self._on_sec_arrow_changed)
         sf_row.addWidget(self.combo_sec_arrow, 1)
 
         self.combo_sec_place = QComboBox()
+        self.combo_sec_place.view().setPalette(build_light_palette())
         for val, lbl in [
             ("auto", "Авто"),
             ("bottom", "Стрелка снизу"),
@@ -1878,6 +2062,15 @@ class MainWindow(QMainWindow):
             self.input_bottom_text.setText(p.bottom_text)
             self.check_uppercase.setChecked(p.uppercase)
             self.check_dup_arrow.setChecked(p.duplicate_arrow)
+
+            ls_pct = max(0, min(100, int(round(getattr(p, "letter_spacing", 0.0) * 100))))
+            lg_val = getattr(p, "line_spacing", 0.14)
+            lg_pct = max(0, min(100, int(round(((lg_val - 0.14) / 0.66) * 100))))
+            self.slider_letter_spacing.setValue(ls_pct)
+            self.lbl_letter_spacing.setText(f"{ls_pct}%")
+            self.slider_line_spacing.setValue(lg_pct)
+            self.lbl_line_spacing.setText(f"{lg_pct}%")
+            self.btn_reset_spacing.setVisible(ls_pct > 0 or lg_pct > 0)
 
             self._sync_field_pills(p)
 
@@ -2373,6 +2566,52 @@ class MainWindow(QMainWindow):
         )
         self.extra_body.setVisible(expanded)
 
+    def _on_letter_spacing_changed(self, value: int) -> None:
+        self.lbl_letter_spacing.setText(f"{value}%")
+        if self._syncing_ui:
+            return
+        p = self.active_panel()
+        if p is None:
+            return
+        p.letter_spacing = round(value / 100.0, 2)
+        if p.secondary is not None:
+            p.secondary.letter_spacing = p.letter_spacing
+        self.btn_reset_spacing.setVisible(value > 0 or self.slider_line_spacing.value() > 0)
+        self._on_panel_edited()
+
+    def _on_line_spacing_changed(self, value: int) -> None:
+        self.lbl_line_spacing.setText(f"{value}%")
+        if self._syncing_ui:
+            return
+        p = self.active_panel()
+        if p is None:
+            return
+        p.line_spacing = round(0.14 + (value / 100.0) * 0.66, 3)
+        if p.secondary is not None:
+            p.secondary.line_spacing = p.line_spacing
+        self.btn_reset_spacing.setVisible(self.slider_letter_spacing.value() > 0 or value > 0)
+        self._on_panel_edited()
+
+    def _on_reset_spacing(self) -> None:
+        p = self.active_panel()
+        if p is None:
+            return
+        p.letter_spacing = 0.0
+        p.line_spacing = 0.14
+        if p.secondary is not None:
+            p.secondary.letter_spacing = 0.0
+            p.secondary.line_spacing = 0.14
+        self._syncing_ui = True
+        try:
+            self.slider_letter_spacing.setValue(0)
+            self.lbl_letter_spacing.setText("0%")
+            self.slider_line_spacing.setValue(0)
+            self.lbl_line_spacing.setText("0%")
+            self.btn_reset_spacing.hide()
+        finally:
+            self._syncing_ui = False
+        self._on_panel_edited()
+
     def _on_uppercase_toggled(self, checked: bool) -> None:
         if self._syncing_ui:
             return
@@ -2704,11 +2943,10 @@ class MainWindow(QMainWindow):
 def run_qt_app() -> int:
     ensure_logo_assets()
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
     app.setApplicationName("Конструктор указателей")
     app.setOrganizationName("МЭИ")
     app.setWindowIcon(get_app_icon())
-    app.setStyleSheet(APP_QSS)
+    apply_light_theme(app)
 
     win = MainWindow()
     win.show()
